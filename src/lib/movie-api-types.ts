@@ -19,6 +19,7 @@ export interface Movie {
   external_metadata?: Record<string, unknown>;
   last_synced_at?: string;
   created_at?: string;
+  timestamp?: string;
 }
 
 export interface Category {
@@ -32,20 +33,37 @@ export interface UserProfile {
   id: string;
   username: string;
   full_name: string;
+  phone?: string;
+  country_code?: string;
+  email?: string;
   avatar_url?: string;
   role: 'user' | 'admin';
   created_at?: string;
+  free_access?: boolean;
+  free_access_granted_at?: string;
 }
 
 export interface WatchHistoryItem {
   id: string;
   user_id: string;
   external_movie_id: string;
+  title?: string;
+  poster_url?: string;
   movie?: Movie;
   progress_seconds: number;
   duration_seconds: number;
   completed: boolean;
   last_watched_at: string;
+}
+
+export interface DownloadHistoryItem {
+  id: string;
+  user_id: string;
+  external_movie_id: string;
+  title: string;
+  poster_url: string;
+  downloaded_at: string;
+  file_size?: string;
 }
 
 export interface MyListItem {
@@ -56,16 +74,28 @@ export interface MyListItem {
   created_at: string;
 }
 
+export type SubscriptionPlan = 'free' | 'daily' | 'weekly' | 'monthly';
+
 export interface Subscription {
   id: string;
   user_id: string;
-  plan: 'free' | 'premium_monthly' | 'premium_yearly';
+  plan: SubscriptionPlan;
   status: 'active' | 'expired' | 'canceled' | 'pending';
   amount: number;
   currency: 'UGX';
   starts_at: string;
   expires_at: string;
   created_at: string;
+  granted_by_admin?: boolean;
+}
+
+export interface SubscriptionPlanConfig {
+  key: SubscriptionPlan;
+  name: string;
+  price: number;
+  period: string;
+  durationDays: number;
+  enabled: boolean;
 }
 
 export interface PaymentRecord {
@@ -88,6 +118,16 @@ export interface ApiSyncLog {
   error_message?: string | null;
   started_at: string;
   completed_at: string;
+}
+
+export interface Notification {
+  id: string;
+  user_id: string | 'all';
+  title: string;
+  message: string;
+  read: boolean;
+  created_at: string;
+  sent_by_admin?: string;
 }
 
 export interface ApiResponse<T> {

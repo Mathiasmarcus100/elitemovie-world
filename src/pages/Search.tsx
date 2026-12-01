@@ -44,11 +44,11 @@ export const Search: React.FC = () => {
       <div className="flex items-center space-x-2 border-b border-gray-800 pb-4">
         <span className="w-1.5 h-5 bg-green-500 rounded-full inline-block" />
         <h1 className="text-xl font-bold text-white tracking-wide">
-          Search UG SHACKS Movies &amp; Veejays
+          Search EliteWatch Movies &amp; Veejays
         </h1>
       </div>
 
-      {/* Input bar matching MunoWatch simple input style */}
+      {/* Input bar */}
       <form onSubmit={handleFormSubmit} className="flex gap-2 max-w-2xl">
         <input
           type="text"
@@ -71,7 +71,7 @@ export const Search: React.FC = () => {
           title={`Results for "${query}" (${movies.length} matches)`}
           movies={movies}
           loading={loading}
-          emptyMessage={`No movies found on UG SHACKS matching "${query}". Try searching for another title or VJ name.`}
+          emptyMessage={`No movies found on EliteWatch matching "${query}". Try searching for another title or VJ name.`}
         />
       ) : (
         <div className="p-12 text-center bg-[#060817] rounded border border-gray-800 max-w-lg mx-auto text-xs text-gray-400">

@@ -1,15 +1,20 @@
 import React, { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
+import { Download } from 'lucide-react';
 import { movieApi } from '../lib/movie-api';
 import { Movie } from '../lib/movie-api-types';
 import { VideoPlayer } from '../components/player/VideoPlayer';
+import { useAuth } from '../lib/auth';
+import { supabase, isSupabaseConfigured } from '../lib/supabase';
 
 export const MovieDetails: React.FC = () => {
   const { id } = useParams<{ id: string }>();
+  const { user } = useAuth();
   const [movie, setMovie] = useState<Movie | null>(null);
   const [loading, setLoading] = useState(true);
   const [isPlaying, setIsPlaying] = useState(false);
   const [inMyList, setInMyList] = useState(false);
+  const [downloadMsg, setDownloadMsg] = useState('');
 
   useEffect(() => {
     async function load() {
@@ -35,18 +40,70 @@ export const MovieDetails: React.FC = () => {
     }
   }, [movie]);
 
-  const toggleMyList = () => {
+  const toggleMyList = async () => {
     if (!movie) return;
     const saved = localStorage.getItem('em_mylist');
     const set: Set<string> = saved ? new Set(JSON.parse(saved)) : new Set();
     if (set.has(movie.external_movie_id)) {
       set.delete(movie.external_movie_id);
       setInMyList(false);
+      if (user && isSupabaseConfigured()) {
+        await supabase.from('my_list').delete().match({ user_id: user.id, external_movie_id: movie.external_movie_id });
+      }
     } else {
       set.add(movie.external_movie_id);
       setInMyList(true);
+      if (user && isSupabaseConfigured()) {
+        await supabase.from('my_list').upsert({ user_id: user.id, external_movie_id: movie.external_movie_id }, { onConflict: 'user_id,external_movie_id' });
+      }
     }
     localStorage.setItem('em_mylist', JSON.stringify(Array.from(set)));
+  };
+
+  const handleDownload = async () => {
+    if (!movie?.stream_url) {
+      setDownloadMsg('Download link is not available for this title.');
+      return;
+    }
+
+    const safeName = `${movie.title.replace(/[^a-z0-9]/gi, '_')}_EliteWatch.mp4`;
+    const link = document.createElement('a');
+    link.href = movie.stream_url;
+    link.download = safeName;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+
+    const dlItem = {
+      id: `dl-${Date.now()}`,
+      user_id: user?.id || 'guest',
+      external_movie_id: movie.external_movie_id,
+      title: movie.title,
+      poster_url: movie.poster_url,
+      file_size: (movie.external_metadata?.size as string) || 'HD',
+      downloaded_at: new Date().toISOString(),
+    };
+
+    try {
+      const saved = JSON.parse(localStorage.getItem('ew_downloads') || '[]');
+      const filtered = saved.filter((d: { external_movie_id: string }) => d.external_movie_id !== movie.external_movie_id);
+      filtered.unshift(dlItem);
+      localStorage.setItem('ew_downloads', JSON.stringify(filtered.slice(0, 50)));
+    } catch { /* ignore */ }
+
+    if (user && isSupabaseConfigured()) {
+      await supabase.from('download_history').insert({
+        user_id: user.id,
+        external_movie_id: movie.external_movie_id,
+        title: movie.title,
+        poster_url: movie.poster_url,
+        file_size: dlItem.file_size,
+      });
+    }
+
+    setDownloadMsg('✓ Download started! Check your phone Download Manager / Downloads folder.');
   };
 
   const handleProgress = (progressSeconds: number, durationSeconds: number) => {
@@ -57,14 +114,28 @@ export const MovieDetails: React.FC = () => {
       poster_url: movie.poster_url,
       progress_seconds: progressSeconds,
       duration_seconds: durationSeconds,
-      completed: progressSeconds >= durationSeconds * 0.9,
-      last_watched_at: new Date().toISOString()
+      completed: durationSeconds > 0 && progressSeconds >= durationSeconds * 0.9,
+      last_watched_at: new Date().toISOString(),
     };
     const saved = localStorage.getItem('em_history');
     const list = saved ? JSON.parse(saved) : [];
     const filtered = list.filter((item: { external_movie_id: string }) => item.external_movie_id !== movie.external_movie_id);
     filtered.unshift(historyItem);
     localStorage.setItem('em_history', JSON.stringify(filtered.slice(0, 30)));
+
+    if (user && isSupabaseConfigured() && progressSeconds % 15 === 0) {
+      supabase.from('watch_history').upsert(
+        {
+          user_id: user.id,
+          external_movie_id: movie.external_movie_id,
+          progress_seconds: progressSeconds,
+          duration_seconds: durationSeconds,
+          completed: historyItem.completed,
+          last_watched_at: historyItem.last_watched_at,
+        },
+        { onConflict: 'user_id,external_movie_id' }
+      ).then(() => {});
+    }
   };
 
   if (loading) {
@@ -162,7 +233,20 @@ export const MovieDetails: React.FC = () => {
                 >
                   {inMyList ? '✓ In Watchlist' : '+ Add to Watchlist'}
                 </button>
+
+                {movie.stream_url && (
+                  <button
+                    onClick={handleDownload}
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded bg-blue-600 hover:bg-blue-500 text-white text-sm font-bold shadow transition-colors"
+                  >
+                    <Download className="w-4 h-4" />
+                    <span>Download to Device</span>
+                  </button>
+                )}
               </div>
+              {downloadMsg && (
+                <p className="text-xs text-green-400 font-semibold pt-1">{downloadMsg}</p>
+              )}
             </div>
           </div>
         </div>
@@ -194,18 +278,18 @@ export const MovieDetails: React.FC = () => {
           </div>
         </div>
 
-        {/* API info */}
+        {/* EliteWatch Info */}
         <div className="p-5 rounded bg-[#060817] border border-gray-800 space-y-3 h-fit text-xs">
           <h3 className="font-bold text-white uppercase tracking-wider border-b border-gray-800 pb-2">
-            UG SHACKS Metadata
+            EliteWatch Info
           </h3>
           <div className="flex justify-between py-1 border-b border-gray-800/60">
-            <span className="text-gray-400">External ID</span>
+            <span className="text-gray-400">Catalog ID</span>
             <span className="font-mono text-gray-200">{movie.external_movie_id}</span>
           </div>
           <div className="flex justify-between py-1 border-b border-gray-800/60">
             <span className="text-gray-400">Stream Status</span>
-            <span className="text-green-400 font-bold">Authorized Gateway</span>
+            <span className="text-green-400 font-bold">HD Stream Ready</span>
           </div>
           <div className="flex justify-between py-1">
             <span className="text-gray-400">Veejay Narrator</span>

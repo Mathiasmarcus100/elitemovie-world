@@ -1,15 +1,17 @@
-import React, { useRef, useState, useEffect } from 'react';
-import { 
-  Play, 
-  Pause, 
-  Volume2, 
-  VolumeX, 
-  Maximize, 
-  Minimize, 
-  RotateCcw, 
+import React, { useRef, useState, useEffect, useCallback } from 'react';
+import {
+  Play,
+  Pause,
+  Volume2,
+  VolumeX,
+  Maximize,
+  Minimize,
+  RotateCcw,
   RotateCw,
   AlertCircle,
-  ShieldAlert
+  ShieldAlert,
+  Settings,
+  Download,
 } from 'lucide-react';
 
 interface VideoPlayerProps {
@@ -21,6 +23,8 @@ interface VideoPlayerProps {
   initialProgressSeconds?: number;
 }
 
+const SPEED_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, 5];
+
 export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   streamUrl,
   poster,
@@ -31,6 +35,9 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
 }) => {
   const videoRef = useRef<HTMLVideoElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const onProgressRef = useRef(onProgress);
+  onProgressRef.current = onProgress;
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
@@ -40,43 +47,60 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showControls, setShowControls] = useState(true);
   const [hasError, setHasError] = useState(false);
+  const [playbackRate, setPlaybackRate] = useState(1);
+  const [showSpeedMenu, setShowSpeedMenu] = useState(false);
+  const [rotated, setRotated] = useState(false);
 
-  // If no stream URL is authorized or available
   const isAuthorizedStream = !!streamUrl;
+
+  const resetHideTimer = useCallback(() => {
+    setShowControls(true);
+    if (hideTimer.current) clearTimeout(hideTimer.current);
+    if (isPlaying) {
+      hideTimer.current = setTimeout(() => setShowControls(false), 5000);
+    }
+  }, [isPlaying]);
+
+  useEffect(() => {
+    return () => { if (hideTimer.current) clearTimeout(hideTimer.current); };
+  }, []);
+
+  useEffect(() => {
+    if (isPlaying) {
+      hideTimer.current = setTimeout(() => setShowControls(false), 5000);
+    } else {
+      setShowControls(true);
+      if (hideTimer.current) clearTimeout(hideTimer.current);
+    }
+    return () => { if (hideTimer.current) clearTimeout(hideTimer.current); };
+  }, [isPlaying]);
 
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
 
-    if (initialProgressSeconds > 0) {
-      video.currentTime = initialProgressSeconds;
-    }
+    if (initialProgressSeconds > 0) video.currentTime = initialProgressSeconds;
 
-    const handleLoadedMetadata = () => {
-      setDuration(video.duration);
-    };
-
+    const handleLoadedMetadata = () => setDuration(video.duration);
     const handleTimeUpdate = () => {
       setCurrentTime(video.currentTime);
-      if (onProgress) {
-        onProgress(Math.floor(video.currentTime), Math.floor(video.duration || 0));
-      }
+      if (onProgressRef.current) onProgressRef.current(Math.floor(video.currentTime), Math.floor(video.duration || 0));
     };
-
-    const handleEnded = () => {
-      setIsPlaying(false);
-    };
+    const handleEnded = () => setIsPlaying(false);
+    const handleFullscreenChange = () => setIsFullscreen(!!document.fullscreenElement);
 
     video.addEventListener('loadedmetadata', handleLoadedMetadata);
     video.addEventListener('timeupdate', handleTimeUpdate);
     video.addEventListener('ended', handleEnded);
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
 
     return () => {
       video.removeEventListener('loadedmetadata', handleLoadedMetadata);
       video.removeEventListener('timeupdate', handleTimeUpdate);
       video.removeEventListener('ended', handleEnded);
+      document.removeEventListener('fullscreenchange', handleFullscreenChange);
     };
-  }, [streamUrl, initialProgressSeconds, onProgress]);
+  }, [streamUrl, initialProgressSeconds]);
 
   const togglePlay = () => {
     if (!videoRef.current) return;
@@ -84,15 +108,19 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       videoRef.current.pause();
       setIsPlaying(false);
     } else {
-      videoRef.current.play().then(() => setIsPlaying(true)).catch(() => setHasError(true));
+      videoRef.current.play()
+        .then(() => setIsPlaying(true))
+        .catch(() => setHasError(true));
     }
+    resetHideTimer();
   };
 
   const handleSeek = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (!videoRef.current) return;
-    const seekTime = Number(e.target.value);
-    videoRef.current.currentTime = seekTime;
-    setCurrentTime(seekTime);
+    const t = Number(e.target.value);
+    videoRef.current.currentTime = t;
+    setCurrentTime(t);
+    resetHideTimer();
   };
 
   const toggleMute = () => {
@@ -103,47 +131,81 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
 
   const handleVolumeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (!videoRef.current) return;
-    const newVol = Number(e.target.value);
-    videoRef.current.volume = newVol;
-    setVolume(newVol);
-    setIsMuted(newVol === 0);
+    const v = Number(e.target.value);
+    videoRef.current.volume = v;
+    setVolume(v);
+    setIsMuted(v === 0);
   };
 
-  const toggleFullscreen = () => {
+  const toggleFullscreen = async () => {
     if (!containerRef.current) return;
     if (!document.fullscreenElement) {
-      containerRef.current.requestFullscreen().then(() => setIsFullscreen(true));
+      try { await containerRef.current.requestFullscreen(); } catch { /* ignore */ }
     } else {
-      document.exitFullscreen().then(() => setIsFullscreen(false));
+      try { await document.exitFullscreen(); } catch { /* ignore */ }
     }
   };
 
+  const handleRotate = async () => {
+    setRotated(r => !r);
+    // On mobile, try screen orientation API
+    if ('screen' in window && 'orientation' in window.screen) {
+      try {
+        const so = (window.screen as unknown as { orientation: { lock: (o: string) => Promise<void>; unlock: () => void } }).orientation;
+        if (!rotated) {
+          await containerRef.current?.requestFullscreen();
+          await so.lock('landscape');
+        } else {
+          so.unlock();
+        }
+      } catch { /* not supported on desktop */ }
+    }
+  };
+
+  const changeSpeed = (speed: number) => {
+    setPlaybackRate(speed);
+    if (videoRef.current) videoRef.current.playbackRate = speed;
+    setShowSpeedMenu(false);
+    resetHideTimer();
+  };
+
+  const handleDownload = () => {
+    if (!streamUrl) return;
+    const a = document.createElement('a');
+    a.href = streamUrl;
+    a.download = title + '.mp4';
+    a.target = '_blank';
+    a.rel = 'noreferrer';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  };
+
   const formatTime = (secs: number) => {
-    const m = Math.floor(secs / 60);
+    const h = Math.floor(secs / 3600);
+    const m = Math.floor((secs % 3600) / 60);
     const s = Math.floor(secs % 60);
-    return `${m}:${s < 10 ? '0' : ''}${s}`;
+    return h > 0
+      ? `${h}:${m < 10 ? '0' : ''}${m}:${s < 10 ? '0' : ''}${s}`
+      : `${m}:${s < 10 ? '0' : ''}${s}`;
   };
 
   if (!isAuthorizedStream) {
     return (
       <div className="relative aspect-video w-full rounded-2xl overflow-hidden bg-neutral-900 border border-white/10 flex flex-col items-center justify-center p-8 text-center">
         {poster && (
-          <img
-            src={poster}
-            alt={title}
-            className="absolute inset-0 w-full h-full object-cover opacity-20 filter blur-sm"
-          />
+          <img src={poster} alt={title} className="absolute inset-0 w-full h-full object-cover opacity-20 filter blur-sm" />
         )}
         <div className="relative z-10 max-w-md space-y-4">
           <div className="w-14 h-14 mx-auto rounded-full bg-rose-500/20 border border-rose-500/30 flex items-center justify-center text-rose-400">
             <ShieldAlert className="w-7 h-7" />
           </div>
-          <h3 className="text-xl font-bold text-white">Playback License Notice</h3>
+          <h3 className="text-xl font-bold text-white">Stream Not Available</h3>
           <p className="text-xs text-neutral-300 leading-relaxed">
-            UG SHACKS API provides movie metadata and catalog indexing. Direct video playback requires an authorized Ugandan streaming content provider license.
+            Stream link not available yet for this title. Check back soon or contact support.
           </p>
           <div className="p-3 rounded-lg bg-white/5 border border-white/10 text-xs text-neutral-400">
-            Status: <span className="text-amber-400 font-medium">Metadata Ready • Awaiting Licensed Stream Provider</span>
+            Status: <span className="text-amber-400 font-medium">Metadata Ready • Awaiting Stream Provider</span>
           </div>
         </div>
       </div>
@@ -153,9 +215,11 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   return (
     <div
       ref={containerRef}
-      onMouseMove={() => setShowControls(true)}
-      onMouseLeave={() => isPlaying && setShowControls(false)}
-      className="relative aspect-video w-full rounded-2xl overflow-hidden bg-black group select-none shadow-2xl"
+      onMouseMove={resetHideTimer}
+      onTouchStart={resetHideTimer}
+      onClick={() => { if (!showControls) resetHideTimer(); }}
+      className={`relative w-full overflow-hidden bg-black group select-none shadow-2xl ${rotated ? 'rotate-90 origin-center' : ''}`}
+      style={{ aspectRatio: rotated ? '9/16' : '16/9', borderRadius: '12px' }}
     >
       <video
         ref={videoRef}
@@ -164,90 +228,109 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         className="w-full h-full object-contain cursor-pointer"
         onClick={togglePlay}
         onError={() => setHasError(true)}
+        playsInline
       />
 
-      {/* Top Overlay Badge */}
-      <div className={`absolute top-4 left-4 flex items-center space-x-2 transition-opacity duration-300 ${showControls ? 'opacity-100' : 'opacity-0'}`}>
-        <span className="px-2.5 py-1 rounded-md text-xs font-bold bg-rose-600/90 text-white shadow">
-          {vjName || 'ElitePlayer'}
-        </span>
-        <span className="text-xs font-semibold text-white/90 drop-shadow">
-          {title}
-        </span>
+      {/* Top overlay: title + VJ badge */}
+      <div
+        className={`absolute top-0 left-0 right-0 p-3 flex items-center space-x-2 bg-gradient-to-b from-black/80 to-transparent transition-opacity duration-500 ${showControls ? 'opacity-100' : 'opacity-0'}`}
+      >
+        {vjName && (
+          <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-green-600/90 text-white">
+            {vjName}
+          </span>
+        )}
+        <span className="text-xs font-semibold text-white/90 drop-shadow truncate">{title}</span>
       </div>
 
-      {/* Error state */}
+      {/* Error State */}
       {hasError && (
-        <div className="absolute inset-0 bg-black/80 flex flex-col items-center justify-center p-6 text-center">
+        <div className="absolute inset-0 bg-black/90 flex flex-col items-center justify-center p-6 text-center z-20">
           <AlertCircle className="w-10 h-10 text-rose-500 mb-2" />
-          <h4 className="text-base font-bold text-white">Playback Stream Error</h4>
+          <h4 className="text-base font-bold text-white">Playback Error</h4>
           <p className="text-xs text-neutral-400 mt-1 max-w-xs">
-            Could not load media stream from the provider. Please verify network access or licensed stream URL.
+            Could not load this stream. Try refreshing or contact support on WhatsApp: 0741793565
           </p>
+        </div>
+      )}
+
+      {/* Centre Play/Pause indicator on click */}
+      {!hasError && (
+        <div
+          className="absolute inset-0 flex items-center justify-center pointer-events-none"
+        >
+          {/* Visual feedback on click — fades out */}
+        </div>
+      )}
+
+      {/* Speed menu popup */}
+      {showSpeedMenu && (
+        <div className="absolute bottom-20 right-4 bg-black/95 border border-white/20 rounded-lg overflow-hidden z-30 shadow-xl">
+          <div className="px-3 py-1.5 text-[10px] text-gray-400 border-b border-white/10 font-bold">PLAYBACK SPEED</div>
+          {SPEED_OPTIONS.map(s => (
+            <button
+              key={s}
+              onClick={() => changeSpeed(s)}
+              className={`w-full text-left px-4 py-1.5 text-xs transition-colors ${playbackRate === s ? 'bg-green-600 text-white font-bold' : 'text-gray-200 hover:bg-white/10'}`}
+            >
+              {s === 1 ? 'Normal (1×)' : `${s}×`}
+            </button>
+          ))}
         </div>
       )}
 
       {/* Controls Bar */}
       <div
-        className={`absolute bottom-0 inset-x-0 bg-gradient-to-t from-black/95 via-black/60 to-transparent p-4 sm:p-6 transition-opacity duration-300 ${
-          showControls ? 'opacity-100' : 'opacity-0'
-        }`}
+        className={`absolute bottom-0 inset-x-0 bg-gradient-to-t from-black/95 via-black/60 to-transparent p-3 sm:p-4 transition-opacity duration-500 z-10 ${showControls ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
       >
-        {/* Timeline seeker */}
-        <div className="flex items-center space-x-3 mb-3">
-          <span className="text-[11px] font-mono text-neutral-300">
-            {formatTime(currentTime)}
-          </span>
+        {/* Timeline */}
+        <div className="flex items-center space-x-2 mb-2">
+          <span className="text-[11px] font-mono text-neutral-300 shrink-0">{formatTime(currentTime)}</span>
           <input
             type="range"
             min={0}
             max={duration || 100}
             value={currentTime}
             onChange={handleSeek}
-            className="w-full h-1.5 bg-white/20 rounded-lg appearance-none cursor-pointer accent-rose-600 hover:h-2 transition-all"
+            className="w-full h-1.5 bg-white/20 rounded-full appearance-none cursor-pointer accent-green-500 hover:h-2.5 transition-all"
           />
-          <span className="text-[11px] font-mono text-neutral-400">
-            {formatTime(duration)}
-          </span>
+          <span className="text-[11px] font-mono text-neutral-400 shrink-0">{formatTime(duration)}</span>
         </div>
 
         {/* Action Buttons */}
-        <div className="flex items-center justify-between">
-          <div className="flex items-center space-x-4">
+        <div className="flex items-center justify-between gap-1">
+          {/* Left group */}
+          <div className="flex items-center gap-1 sm:gap-2">
+            {/* Play/Pause */}
             <button
               onClick={togglePlay}
-              className="p-2 rounded-full bg-rose-600 hover:bg-rose-500 text-white transition-colors"
+              className="p-2 rounded-full bg-green-600 hover:bg-green-500 text-white transition-colors"
             >
-              {isPlaying ? <Pause className="w-5 h-5 fill-white" /> : <Play className="w-5 h-5 fill-white ml-0.5" />}
+              {isPlaying ? <Pause className="w-4 h-4 fill-white" /> : <Play className="w-4 h-4 fill-white ml-0.5" />}
             </button>
 
+            {/* Rewind 10s */}
             <button
-              onClick={() => {
-                if (videoRef.current) videoRef.current.currentTime -= 10;
-              }}
+              onClick={() => { if (videoRef.current) videoRef.current.currentTime -= 10; resetHideTimer(); }}
               className="p-1.5 text-neutral-300 hover:text-white transition-colors"
               title="Rewind 10s"
             >
               <RotateCcw className="w-4 h-4" />
             </button>
 
+            {/* Forward 10s */}
             <button
-              onClick={() => {
-                if (videoRef.current) videoRef.current.currentTime += 10;
-              }}
+              onClick={() => { if (videoRef.current) videoRef.current.currentTime += 10; resetHideTimer(); }}
               className="p-1.5 text-neutral-300 hover:text-white transition-colors"
-              title="Fast forward 10s"
+              title="Forward 10s"
             >
               <RotateCw className="w-4 h-4" />
             </button>
 
-            {/* Volume controls */}
-            <div className="flex items-center space-x-2">
-              <button
-                onClick={toggleMute}
-                className="text-neutral-300 hover:text-white"
-              >
-                {isMuted || volume === 0 ? <VolumeX className="w-5 h-5" /> : <Volume2 className="w-5 h-5" />}
+            {/* Volume */}
+            <div className="flex items-center gap-1.5">
+              <button onClick={toggleMute} className="text-neutral-300 hover:text-white transition-colors p-1">
+                {isMuted || volume === 0 ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
               </button>
               <input
                 type="range"
@@ -256,17 +339,52 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
                 step={0.05}
                 value={isMuted ? 0 : volume}
                 onChange={handleVolumeChange}
-                className="w-16 sm:w-20 h-1 bg-white/20 rounded-lg appearance-none cursor-pointer accent-rose-500"
+                className="w-14 sm:w-20 h-1 bg-white/20 rounded-full appearance-none cursor-pointer accent-green-500"
               />
             </div>
           </div>
 
-          <button
-            onClick={toggleFullscreen}
-            className="p-2 text-neutral-300 hover:text-white transition-colors"
-          >
-            {isFullscreen ? <Minimize className="w-5 h-5" /> : <Maximize className="w-5 h-5" />}
-          </button>
+          {/* Right group */}
+          <div className="flex items-center gap-1 sm:gap-2">
+            {/* Speed */}
+            <button
+              onClick={() => setShowSpeedMenu(m => !m)}
+              className="p-1.5 text-neutral-300 hover:text-white transition-colors flex items-center gap-1 text-[10px] font-bold"
+              title="Playback Speed"
+            >
+              <Settings className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">{playbackRate}×</span>
+            </button>
+
+            {/* Rotate (mobile) */}
+            <button
+              onClick={handleRotate}
+              className="p-1.5 text-neutral-300 hover:text-white transition-colors"
+              title="Rotate Screen"
+            >
+              <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" strokeWidth="1.8" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0 3.181 3.183a8.25 8.25 0 0 0 13.803-3.7M4.031 9.865a8.25 8.25 0 0 1 13.803-3.7l3.181 3.182m0-4.991v4.99" />
+              </svg>
+            </button>
+
+            {/* Download */}
+            <button
+              onClick={handleDownload}
+              className="p-1.5 text-neutral-300 hover:text-white transition-colors"
+              title="Download"
+            >
+              <Download className="w-4 h-4" />
+            </button>
+
+            {/* Fullscreen */}
+            <button
+              onClick={toggleFullscreen}
+              className="p-1.5 text-neutral-300 hover:text-white transition-colors"
+              title="Fullscreen"
+            >
+              {isFullscreen ? <Minimize className="w-4 h-4" /> : <Maximize className="w-4 h-4" />}
+            </button>
+          </div>
         </div>
       </div>
     </div>

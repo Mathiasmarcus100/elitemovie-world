@@ -10,6 +10,7 @@ interface MovieGridProps {
   emptyMessage?: string;
   myListIds?: Set<string>;
   onToggleMyList?: (movie: Movie) => void;
+  totalFetched?: number;
 }
 
 export const MovieGrid: React.FC<MovieGridProps> = ({
@@ -20,13 +21,14 @@ export const MovieGrid: React.FC<MovieGridProps> = ({
   emptyMessage = 'No movies available in this category.',
   myListIds = new Set(),
   onToggleMyList,
+  totalFetched,
 }) => {
   if (loading) {
     return (
       <div className="py-4">
         {title && <div className="h-6 w-44 bg-gray-800 rounded animate-pulse mb-4" />}
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3">
-          {Array.from({ length: 6 }).map((_, i) => (
+          {Array.from({ length: 12 }).map((_, i) => (
             <div key={i} className="aspect-[2/3] bg-gray-800/50 rounded animate-pulse" />
           ))}
         </div>
@@ -40,13 +42,14 @@ export const MovieGrid: React.FC<MovieGridProps> = ({
         <div className="flex items-center justify-between mb-4 border-b border-gray-800/80 pb-2">
           <div className="flex items-center space-x-2">
             <span className="w-1.5 h-4 bg-green-500 rounded-full inline-block" />
-            <h2 className="text-base sm:text-lg font-bold text-white tracking-wide">
-              {title}
-            </h2>
+            <div>
+              <h2 className="text-base sm:text-lg font-bold text-white tracking-wide">{title}</h2>
+              {subtitle && <p className="text-[11px] text-gray-500">{subtitle}</p>}
+            </div>
           </div>
-          {subtitle && (
+          {totalFetched !== undefined && (
             <span className="text-xs text-gray-400 hidden sm:inline-block">
-              {subtitle}
+              {totalFetched.toLocaleString()} total in catalog
             </span>
           )}
         </div>

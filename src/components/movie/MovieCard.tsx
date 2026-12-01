@@ -8,15 +8,59 @@ interface MovieCardProps {
   onToggleMyList?: (movie: Movie) => void;
 }
 
+function getYear(movie: Movie): string {
+  if (movie.timestamp && movie.timestamp.length >= 4) {
+    const y = parseInt(movie.timestamp.substring(0, 4), 10);
+    if (!isNaN(y) && y >= 2000) return String(y);
+  }
+  if (movie.release_year && movie.release_year >= 2000) return String(movie.release_year);
+  return '';
+}
+
+function handleDownload(movie: Movie) {
+  const streamUrl = movie.stream_url;
+  if (!streamUrl) {
+    alert('No download link available for this movie yet.');
+    return;
+  }
+
+  // Store download history
+  try {
+    const history = JSON.parse(localStorage.getItem('ew_downloads') || '[]');
+    const item = {
+      id: 'dl-' + Date.now(),
+      external_movie_id: movie.external_movie_id,
+      title: movie.title,
+      poster_url: movie.poster_url,
+      downloaded_at: new Date().toISOString(),
+    };
+    const filtered = history.filter((h: { external_movie_id: string }) => h.external_movie_id !== movie.external_movie_id);
+    filtered.unshift(item);
+    localStorage.setItem('ew_downloads', JSON.stringify(filtered.slice(0, 50)));
+  } catch { /* ignore */ }
+
+  // Try to trigger native download (works in browsers that support it)
+  const a = document.createElement('a');
+  a.href = streamUrl;
+  a.download = movie.title + '.mp4';
+  a.target = '_blank';
+  a.rel = 'noreferrer';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+}
+
 export const MovieCard: React.FC<MovieCardProps> = ({
   movie,
   inMyList = false,
   onToggleMyList,
 }) => {
+  const year = getYear(movie);
+
   return (
     <div className="group relative flex flex-col rounded-sm overflow-hidden bg-[#0a0d24] border border-gray-800/80 hover:border-green-500/70 transition-all duration-300 shadow-md">
-      
-      {/* Poster Image Container matching tile */}
+
+      {/* Poster Image */}
       <div className="relative aspect-[2/3] w-full overflow-hidden bg-[#060817]">
         <img
           src={movie.poster_url}
@@ -24,14 +68,13 @@ export const MovieCard: React.FC<MovieCardProps> = ({
           loading="lazy"
           className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
           onError={(e) => {
-            (e.target as HTMLImageElement).src = 'https://munowatch.com/media/images/mmw.jpg';
+            (e.target as HTMLImageElement).src = 'https://images.unsplash.com/photo-1536440136628-849c177e76a1?q=80&w=600&auto=format&fit=crop';
           }}
         />
 
-        {/* Gradient Overlay */}
         <div className="absolute inset-0 bg-gradient-to-t from-[#010318] via-transparent to-transparent opacity-80" />
 
-        {/* VJ Tag - green badge */}
+        {/* VJ Badge */}
         <div className="absolute top-2 left-2 flex flex-col gap-1">
           {movie.vj_name && (
             <span className="px-2 py-0.5 rounded text-[10px] font-bold tracking-wide bg-green-600 text-white shadow-md uppercase">
@@ -40,12 +83,12 @@ export const MovieCard: React.FC<MovieCardProps> = ({
           )}
         </div>
 
-        {/* Year / Rating Badge */}
+        {/* Rating */}
         <div className="absolute top-2 right-2 bg-black/70 px-1.5 py-0.5 rounded text-[10px] font-bold text-yellow-400 border border-white/10">
           ★ {movie.rating.toFixed(1)}
         </div>
 
-        {/* Hover Quick Action */}
+        {/* Play overlay */}
         <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity bg-black/50 backdrop-blur-[1px]">
           <Link
             to={`/movie/${movie.external_movie_id}`}
@@ -58,26 +101,28 @@ export const MovieCard: React.FC<MovieCardProps> = ({
           </Link>
         </div>
 
-        {/* Watchlist Bookmark toggle */}
-        {onToggleMyList && (
+        {/* Bottom action row: Watchlist + Download */}
+        <div className="absolute bottom-2 inset-x-2 flex justify-between items-center opacity-0 group-hover:opacity-100 transition-opacity">
+          {onToggleMyList && (
+            <button
+              onClick={e => { e.preventDefault(); onToggleMyList(movie); }}
+              className="px-2 py-1 rounded bg-black/80 hover:bg-green-600 text-white text-[10px] font-bold transition-colors"
+              title={inMyList ? 'Remove from Watchlist' : 'Add to Watchlist'}
+            >
+              {inMyList ? '✓ List' : '+ List'}
+            </button>
+          )}
           <button
-            onClick={(e) => {
-              e.preventDefault();
-              onToggleMyList(movie);
-            }}
-            className="absolute bottom-2 right-2 p-1.5 rounded bg-black/70 hover:bg-green-600 text-white transition-colors"
-            title={inMyList ? 'Remove from Watchlist' : 'Add to Watchlist'}
+            onClick={e => { e.preventDefault(); handleDownload(movie); }}
+            className="px-2 py-1 rounded bg-black/80 hover:bg-blue-600 text-white text-[10px] font-bold transition-colors ml-auto"
+            title="Download"
           >
-            {inMyList ? (
-              <span className="text-xs text-green-400 font-bold">✓</span>
-            ) : (
-              <span className="text-xs font-bold">+</span>
-            )}
+            ⬇ Save
           </button>
-        )}
+        </div>
       </div>
 
-      {/* Info label */}
+      {/* Info */}
       <div className="p-2.5 flex flex-col justify-between flex-1">
         <Link
           to={`/movie/${movie.external_movie_id}`}
@@ -86,8 +131,8 @@ export const MovieCard: React.FC<MovieCardProps> = ({
           {movie.title}
         </Link>
         <div className="flex items-center justify-between text-[11px] text-gray-400 mt-1">
-          <span>{movie.release_year}</span>
-          <span className="text-[10px] text-gray-500 uppercase">{movie.genre[0] || 'Action'}</span>
+          <span>{year}</span>
+          <span className="text-[10px] text-gray-500 uppercase truncate ml-1">{movie.genre[0] || 'Action'}</span>
         </div>
       </div>
     </div>

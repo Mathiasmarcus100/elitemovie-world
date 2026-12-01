@@ -3,16 +3,20 @@ import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../lib/auth';
 
 export const Login: React.FC = () => {
-  const [email, setEmail] = useState('');
+  const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
+  const [rememberMe, setRememberMe] = useState(true);
+  const [resetMode, setResetMode] = useState(false);
+  const [resetEmail, setResetEmail] = useState('');
   const [error, setError] = useState('');
-  const { login, loading } = useAuth();
+  const [info, setInfo] = useState('');
+  const { login, resetPassword, loading } = useAuth();
   const navigate = useNavigate();
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-    const res = await login(email, password);
+    const res = await login(identifier, password, rememberMe);
     if (res.success) {
       navigate('/');
     } else {
@@ -20,65 +24,112 @@ export const Login: React.FC = () => {
     }
   };
 
+  const handleReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setInfo('');
+    const res = await resetPassword(resetEmail);
+    if (res.success) {
+      setInfo('Password reset link sent! Check your email (including spam folder).');
+    } else {
+      setError(res.error || 'Failed to send reset email.');
+    }
+  };
+
+  if (resetMode) {
+    return (
+      <main className="container mx-auto flex flex-col justify-center items-center p-4 py-12">
+        <form
+          onSubmit={handleReset}
+          className="p-8 bg-slate-100 rounded-sm w-full lg:w-[32vw] mb-8 text-gray-800 shadow-2xl"
+        >
+          <div className="text-center mb-6">
+            <span className="text-2xl font-black text-gray-900">
+              ELITE<span className="text-green-600">WATCH</span>
+            </span>
+            <p className="text-sm text-gray-500 mt-1">Reset Your Password</p>
+          </div>
+
+          {error && (
+            <div className="text-red-600 text-xs mb-3 text-center font-semibold bg-red-50 border border-red-200 rounded p-2">{error}</div>
+          )}
+          {info && (
+            <div className="text-green-700 text-xs mb-3 text-center font-semibold bg-green-50 border border-green-200 rounded p-2">{info}</div>
+          )}
+
+          <div className="flex flex-col mt-4">
+            <label htmlFor="reset_email" className="mb-1 text-sm font-medium flex items-center">
+              <span className="w-5 mr-2 h-0.5 bg-green-500 rounded-full" />
+              <span className="font-bold text-gray-600">Email Address</span>
+            </label>
+            <input
+              type="email"
+              id="reset_email"
+              required
+              value={resetEmail}
+              onChange={e => setResetEmail(e.target.value)}
+              placeholder="name@example.com"
+              className="rounded-sm outline outline-1 outline-gray-400/40 bg-slate-100 text-black focus:outline-green-500 p-3 text-sm"
+            />
+          </div>
+
+          <div className="mt-6">
+            <input
+              type="submit"
+              value={loading ? 'Sending...' : 'Send Reset Link'}
+              disabled={loading}
+              className="w-full p-3 bg-green-500 text-white font-bold rounded-sm hover:bg-green-600 cursor-pointer transition-colors shadow"
+            />
+          </div>
+
+          <div className="mt-4 text-center text-xs text-gray-500">
+            <button type="button" onClick={() => setResetMode(false)} className="text-green-600 hover:underline font-bold">
+              ← Back to Sign In
+            </button>
+          </div>
+        </form>
+      </main>
+    );
+  }
+
   return (
     <main className="container mx-auto flex flex-col justify-center items-center p-4 py-12">
       <form
         onSubmit={handleSubmit}
         className="p-8 bg-slate-100 rounded-sm w-full lg:w-[32vw] mb-8 text-gray-800 shadow-2xl"
       >
-        <p className="text-center text-2xl font-bold mb-4">Sign In</p>
-
-        {/* Google sign-in button matching munowatch */}
-        <div className="flex flex-col gap-4 items-center mb-4">
-          <button
-            onClick={() => login('google_user@elitemovie.ug', '')}
-            type="button"
-            className="bg-slate-100 text-black p-2.5 px-4 rounded shadow flex items-center gap-2 hover:bg-gray-200 border border-gray-300 text-sm font-semibold transition-colors w-full justify-center"
-          >
-            <svg className="w-4 h-4" viewBox="0 0 24 24">
-              <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
-              <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
-              <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z" />
-              <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z" />
-            </svg>
-            Sign in with Google
-          </button>
-        </div>
-
-        {/* OR divider */}
-        <div className="w-full relative h-6 flex justify-center py-4 mb-2">
-          <hr className="border-t border-gray-300 w-60 absolute top-1/2" />
-          <p className="text-center text-gray-400 absolute w-16 top-1 bg-slate-100 text-xs">OR</p>
+        <div className="text-center mb-6">
+          <span className="text-2xl font-black text-gray-900">
+            ELITE<span className="text-green-600">WATCH</span>
+          </span>
+          <p className="text-sm text-gray-500 mt-1">Sign in to your account</p>
         </div>
 
         {error && (
-          <div className="text-red-500 text-xs mb-3 text-center font-semibold">
-            {error}
-          </div>
+          <div className="text-red-600 text-xs mb-3 text-center font-semibold bg-red-50 border border-red-200 rounded p-2">{error}</div>
         )}
 
-        {/* Form Fields */}
-        <div className="flex flex-col mt-4">
-          <label htmlFor="email" className="mb-1 text-sm font-medium flex items-center">
-            <span className="w-6 mr-2 h-0.5 bg-green-500 rounded-full"></span>
-            <span className="font-bold text-gray-600">Email / username: </span>
+        <div className="flex flex-col mt-2">
+          <label htmlFor="identifier" className="mb-1 text-sm font-medium flex items-center">
+            <span className="w-5 mr-2 h-0.5 bg-green-500 rounded-full" />
+            <span className="font-bold text-gray-600">Email or Username</span>
             <span className="text-red-500 ml-1">*</span>
           </label>
           <input
             type="text"
-            id="email"
+            id="identifier"
             required
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            placeholder="e.g. user@gmail.com"
+            value={identifier}
+            onChange={e => setIdentifier(e.target.value)}
+            placeholder="e.g. user@gmail.com or username"
             className="rounded-sm outline outline-1 outline-gray-400/40 bg-slate-100 text-black focus:outline-green-500 p-3 text-sm"
           />
         </div>
 
         <div className="flex flex-col mt-4">
           <label htmlFor="password" className="mb-1 text-sm font-medium flex items-center">
-            <span className="w-6 mr-2 h-0.5 bg-green-500 rounded-full"></span>
-            <span className="font-bold text-gray-600">Password: </span>
+            <span className="w-5 mr-2 h-0.5 bg-green-500 rounded-full" />
+            <span className="font-bold text-gray-600">Password</span>
             <span className="text-red-500 ml-1">*</span>
           </label>
           <input
@@ -86,16 +137,35 @@ export const Login: React.FC = () => {
             id="password"
             required
             value={password}
-            onChange={(e) => setPassword(e.target.value)}
+            onChange={e => setPassword(e.target.value)}
             className="rounded-sm outline outline-1 outline-gray-400/40 bg-slate-100 text-black focus:outline-green-500 p-3 text-sm"
           />
         </div>
 
-        {/* Submit */}
+        {/* Stay logged in + forgot password */}
+        <div className="flex items-center justify-between mt-3">
+          <label className="flex items-center gap-2 text-xs text-gray-600 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={rememberMe}
+              onChange={e => setRememberMe(e.target.checked)}
+              className="accent-green-500"
+            />
+            Stay logged in
+          </label>
+          <button
+            type="button"
+            onClick={() => setResetMode(true)}
+            className="text-xs text-green-600 hover:underline"
+          >
+            Forgot password?
+          </button>
+        </div>
+
         <div className="mt-6">
           <input
             type="submit"
-            value={loading ? "Please wait..." : "Sign In"}
+            value={loading ? 'Please wait...' : 'Sign In'}
             disabled={loading}
             className="w-full p-3 bg-green-500 text-white font-bold rounded-sm hover:bg-green-600 cursor-pointer transition-colors shadow"
           />
@@ -106,6 +176,18 @@ export const Login: React.FC = () => {
           <Link to="/register" className="text-green-600 hover:underline font-bold">
             Sign Up
           </Link>
+        </div>
+
+        <div className="mt-4 text-center text-[11px] text-gray-400">
+          Need help? WhatsApp:{' '}
+          <a
+            href="https://wa.me/+256741793565"
+            target="_blank"
+            rel="noreferrer"
+            className="text-green-600 font-bold"
+          >
+            0741793565
+          </a>
         </div>
       </form>
     </main>

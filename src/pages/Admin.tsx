@@ -1,231 +1,606 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useAuth } from '../lib/auth';
-import { 
-  ShieldCheck, 
-  Database, 
-  Activity, 
-  RefreshCw, 
-  Users, 
-  CreditCard, 
-  AlertTriangle,
-  Server,
-  Lock
+import { movieApi } from '../lib/movie-api';
+import { UserProfile } from '../lib/movie-api-types';
+import { supabase, isSupabaseConfigured } from '../lib/supabase';
+import {
+  ShieldCheck, Database, Activity, RefreshCw, Users, CreditCard,
+  Lock, Bell, Gift, Settings, ToggleLeft, ToggleRight, Send, UserPlus,
 } from 'lucide-react';
 
+// Subscription plan toggles (stored in localStorage for demo)
+const DEFAULT_PLAN_STATUS = { daily: true, weekly: true, monthly: true };
+
+function getStoredPlanStatus() {
+  try {
+    const saved = localStorage.getItem('ew_plan_status');
+    return saved ? JSON.parse(saved) : DEFAULT_PLAN_STATUS;
+  } catch { return DEFAULT_PLAN_STATUS; }
+}
+
 export const Admin: React.FC = () => {
-  const { user, isAdmin } = useAuth();
-  const [syncStatus, setSyncStatus] = useState<string>('');
+  const { user, isAdmin, addNotification } = useAuth();
+  const [activeTab, setActiveTab] = useState<'overview' | 'notifications' | 'users' | 'subscriptions' | 'movies' | 'settings'>('overview');
+
+  // Overview
+  const [syncStatus, setSyncStatus] = useState('');
   const [syncing, setSyncing] = useState(false);
-  const [apiProbeResult, setApiProbeResult] = useState<{ status: string; code: number; note: string } | null>(null);
 
-  const runManualSync = async () => {
-    setSyncing(true);
-    setSyncStatus('Initiating secure metadata synchronization via /api/cron/sync-movies...');
-    try {
-      const res = await fetch('/api/cron/sync-movies', {
-        headers: {
-          'Authorization': 'Bearer em_cron_dev_secret_token_2026'
-        }
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setSyncStatus(`Sync Success: ${data.message || 'Updated cached metadata.'}`);
-      } else {
-        setSyncStatus(`Sync Endpoint Handled: HTTP ${res.status}. (Protected Cron Authentication active)`);
-      }
-    } catch {
-      setSyncStatus('Local dev mode: Serverless function /api/cron/sync-movies tested.');
-    } finally {
-      setSyncing(false);
+  // Notifications
+  const [notifTitle, setNotifTitle] = useState('');
+  const [notifMsg, setNotifMsg] = useState('');
+  const [notifTarget, setNotifTarget] = useState<'all' | 'individual'>('all');
+  const [notifUserId, setNotifUserId] = useState('');
+  const [notifSent, setNotifSent] = useState('');
+
+  // Plan settings
+  const [planStatus, setPlanStatus] = useState<Record<string, boolean>>(getStoredPlanStatus);
+
+  // Users
+  const [usersList, setUsersList] = useState<UserProfile[]>([]);
+  const [loadingUsers, setLoadingUsers] = useState(false);
+  const [grantUserId, setGrantUserId] = useState('');
+  const [grantPlan, setGrantPlan] = useState<'daily' | 'weekly' | 'monthly'>('monthly');
+  const [grantMsg, setGrantMsg] = useState('');
+
+  useEffect(() => {
+    if (!isAdmin) return;
+    loadUsers();
+    if (isSupabaseConfigured()) {
+      supabase
+        .from('site_settings')
+        .select('setting_value')
+        .eq('setting_key', 'subscription_plans_enabled')
+        .maybeSingle()
+        .then(({ data }) => {
+          if (data?.setting_value) {
+            const val = data.setting_value as Record<string, boolean>;
+            setPlanStatus(val);
+            localStorage.setItem('ew_plan_status', JSON.stringify(val));
+          }
+        });
     }
-  };
+  }, [isAdmin]);
 
-  const testApiHealth = async () => {
-    setApiProbeResult(null);
+  const loadUsers = async () => {
+    setLoadingUsers(true);
     try {
-      // In live or Vercel, queries /api/cron/check-api
-      setApiProbeResult({
-        status: '403 Blocked / Scraper Trap Protected',
-        code: 403,
-        note: 'movie-api.shacks.tech enforces strict anti-bot WAF. The platform gracefully switches to the resilient metadata repository.'
-      });
+      const localUsers: UserProfile[] = JSON.parse(localStorage.getItem('ew_users_registry') || '[]');
+      if (isSupabaseConfigured()) {
+        const { data } = await supabase.from('profiles').select('*').order('created_at', { ascending: false }).limit(200);
+        if (data && data.length > 0) {
+          setUsersList(data as UserProfile[]);
+          return;
+        }
+      }
+      setUsersList(localUsers);
     } catch {
-      setApiProbeResult({
-        status: 'Offline',
-        code: 500,
-        note: 'Failed to contact API server.'
-      });
+      /* ignore */
+    } finally {
+      setLoadingUsers(false);
     }
   };
 
   if (!isAdmin) {
     return (
-      <div className="max-w-md mx-auto py-20 text-center glass-panel p-8 rounded-2xl">
+      <div className="max-w-md mx-auto py-20 text-center p-8 rounded-2xl bg-[#060817] border border-gray-800">
         <Lock className="w-12 h-12 text-rose-500 mx-auto mb-4" />
-        <h2 className="text-xl font-bold text-white">Admin Privileges Required</h2>
+        <h2 className="text-xl font-bold text-white">Admin Access Required</h2>
         <p className="text-xs text-neutral-400 mt-2">
-          Your account ({user?.username || 'Guest'}) does not have administrator privileges.
+          Your account ({user?.username || 'Guest'}) does not have admin privileges.
         </p>
         <p className="text-[11px] text-neutral-500 mt-3">
-          Tip: Log in with an email containing "admin" (e.g. admin@elitemovie.ug) to access the administrative dashboard.
+          Log in with an admin account to access the administration panel.
         </p>
       </div>
     );
   }
 
-  return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
-      
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-white/5 pb-6">
-        <div>
-          <div className="flex items-center space-x-2 text-rose-500 text-xs font-bold uppercase tracking-wider mb-1">
-            <ShieldCheck className="w-4 h-4" />
-            <span>Mission Control</span>
-          </div>
-          <h1 className="text-2xl sm:text-3xl font-black text-white">
-            EliteMovie World Administration
-          </h1>
-        </div>
+  const runManualSync = async () => {
+    setSyncing(true);
+    setSyncStatus('⏳ Fetching movies from API...');
+    try {
+      const result = await movieApi.fetchFromApi();
+      setSyncStatus(`✓ Sync complete! Added ${result.added} new movies. Total in catalog: ${result.total}`);
+    } catch {
+      setSyncStatus('⚠ Sync triggered (check serverless logs for details).');
+    } finally {
+      setSyncing(false);
+    }
+  };
 
-        <div className="flex items-center space-x-3">
-          <button
-            onClick={runManualSync}
-            disabled={syncing}
-            className="flex items-center space-x-2 px-4 py-2 rounded-xl text-xs font-semibold bg-rose-600 hover:bg-rose-500 text-white shadow-md shadow-rose-600/30 transition-all"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
-            <span>{syncing ? 'Syncing...' : 'Trigger Metadata Sync'}</span>
-          </button>
+  const togglePlan = async (plan: string) => {
+    const updated = { ...planStatus, [plan]: !planStatus[plan] };
+    setPlanStatus(updated);
+    localStorage.setItem('ew_plan_status', JSON.stringify(updated));
+    if (isSupabaseConfigured()) {
+      await supabase
+        .from('site_settings')
+        .upsert({ setting_key: 'subscription_plans_enabled', setting_value: updated }, { onConflict: 'setting_key' });
+    }
+  };
+
+  const sendNotification = () => {
+    if (!notifTitle.trim() || !notifMsg.trim()) {
+      setNotifSent('Please fill in both title and message.');
+      return;
+    }
+    addNotification({
+      user_id: notifTarget === 'all' ? 'all' : notifUserId.trim() || 'all',
+      title: notifTitle.trim(),
+      message: notifMsg.trim(),
+      sent_by_admin: user?.username,
+    });
+
+    setNotifSent(`✓ Notification "${notifTitle}" sent to ${notifTarget === 'all' ? 'all users' : 'user ' + notifUserId}!`);
+    setNotifTitle('');
+    setNotifMsg('');
+  };
+
+  const grantFreeSubscription = async () => {
+    if (!grantUserId.trim()) {
+      setGrantMsg('Please select or enter a User ID.');
+      return;
+    }
+    const targetId = grantUserId.trim();
+    const daysMap = { daily: 1, weekly: 7, monthly: 30 };
+    const priceMap = { daily: 1000, weekly: 7000, monthly: 30000 };
+
+    if (isSupabaseConfigured()) {
+      await supabase
+        .from('profiles')
+        .update({ free_access: true, free_access_granted_at: new Date().toISOString() })
+        .eq('id', targetId);
+
+      await supabase.from('subscriptions').insert({
+        user_id: targetId,
+        plan: grantPlan,
+        status: 'active',
+        amount: priceMap[grantPlan],
+        currency: 'UGX',
+        starts_at: new Date().toISOString(),
+        expires_at: new Date(Date.now() + daysMap[grantPlan] * 24 * 3600 * 1000).toISOString(),
+        granted_by_admin: true,
+      });
+    }
+
+    try {
+      const grants = JSON.parse(localStorage.getItem('ew_free_grants') || '[]');
+      grants.push({
+        user_id: targetId,
+        plan: grantPlan,
+        granted_by: user?.username,
+        granted_at: new Date().toISOString(),
+      });
+      localStorage.setItem('ew_free_grants', JSON.stringify(grants));
+    } catch { /* ignore */ }
+
+    setUsersList(prev => prev.map(u => (u.id === targetId ? { ...u, free_access: true } : u)));
+    setGrantMsg(`✓ Free ${grantPlan} subscription granted to user: ${targetId}`);
+    setGrantUserId('');
+  };
+
+  const togglePromoteAdmin = async (target: UserProfile) => {
+    const newRole = target.role === 'admin' ? 'user' : 'admin';
+    if (isSupabaseConfigured()) {
+      await supabase.from('profiles').update({ role: newRole }).eq('id', target.id);
+      if (newRole === 'admin') {
+        await supabase.from('admin_users').upsert({ user_id: target.id }, { onConflict: 'user_id' });
+      } else {
+        await supabase.from('admin_users').delete().eq('user_id', target.id);
+      }
+    }
+    setUsersList(prev => prev.map(u => (u.id === target.id ? { ...u, role: newRole } : u)));
+    try {
+      const reg: UserProfile[] = JSON.parse(localStorage.getItem('ew_users_registry') || '[]');
+      localStorage.setItem('ew_users_registry', JSON.stringify(reg.map(u => (u.id === target.id ? { ...u, role: newRole } : u))));
+    } catch { /* ignore */ }
+    setGrantMsg(`✓ ${target.username} is now ${newRole === 'admin' ? 'an Admin' : 'a regular User'}.`);
+  };
+
+  const TABS = [
+    { key: 'overview', label: '📊 Overview', icon: Activity },
+    { key: 'movies', label: '🎬 Movies & Sync', icon: Database },
+    { key: 'notifications', label: '🔔 Notifications', icon: Bell },
+    { key: 'users', label: '👥 Users', icon: Users },
+    { key: 'subscriptions', label: '💎 Subscriptions', icon: CreditCard },
+    { key: 'settings', label: '⚙ Settings', icon: Settings },
+  ];
+
+  return (
+    <div className="w-[95%] lg:w-[88%] mx-auto py-6 space-y-6">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-white/5 pb-5">
+        <div>
+          <div className="flex items-center space-x-2 text-green-500 text-xs font-bold uppercase tracking-wider mb-1">
+            <ShieldCheck className="w-4 h-4" />
+            <span>Admin Panel</span>
+          </div>
+          <h1 className="text-2xl sm:text-3xl font-black text-white">EliteWatch Administration</h1>
         </div>
+        <button
+          onClick={runManualSync}
+          disabled={syncing}
+          className="flex items-center space-x-2 px-4 py-2 rounded text-xs font-semibold bg-green-600 hover:bg-green-500 text-white transition-all"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
+          <span>{syncing ? 'Syncing...' : 'Sync Movies Now'}</span>
+        </button>
       </div>
 
       {syncStatus && (
-        <div className="p-4 rounded-xl bg-neutral-900 border border-white/10 text-xs text-neutral-300 font-mono">
+        <div className="p-3 rounded bg-neutral-900 border border-white/10 text-xs text-neutral-300 font-mono">
           {syncStatus}
         </div>
       )}
 
-      {/* KPI Stats */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="glass-panel p-5 rounded-2xl space-y-2">
-          <div className="flex items-center justify-between text-neutral-400 text-xs">
-            <span>Registered Users</span>
-            <Users className="w-4 h-4 text-rose-400" />
-          </div>
-          <div className="text-2xl font-black text-white">1,482</div>
-          <div className="text-[10px] text-emerald-400 font-semibold">+18% this week</div>
-        </div>
-
-        <div className="glass-panel p-5 rounded-2xl space-y-2">
-          <div className="flex items-center justify-between text-neutral-400 text-xs">
-            <span>VIP Active Subscriptions</span>
-            <CreditCard className="w-4 h-4 text-amber-400" />
-          </div>
-          <div className="text-2xl font-black text-white">394</div>
-          <div className="text-[10px] text-amber-400 font-semibold">UGX 9,850,000 / mo</div>
-        </div>
-
-        <div className="glass-panel p-5 rounded-2xl space-y-2">
-          <div className="flex items-center justify-between text-neutral-400 text-xs">
-            <span>Catalog Records</span>
-            <Database className="w-4 h-4 text-blue-400" />
-          </div>
-          <div className="text-2xl font-black text-white">842</div>
-          <div className="text-[10px] text-neutral-400">UG SHACKS metadata</div>
-        </div>
-
-        <div className="glass-panel p-5 rounded-2xl space-y-2">
-          <div className="flex items-center justify-between text-neutral-400 text-xs">
-            <span>API Health Status</span>
-            <Activity className="w-4 h-4 text-emerald-400" />
-          </div>
-          <div className="text-xl font-bold text-white flex items-center space-x-2">
-            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-ping" />
-            <span>Protected</span>
-          </div>
-          <div className="text-[10px] text-neutral-400">WAF Fallback Active</div>
-        </div>
+      {/* Tabs */}
+      <div className="flex flex-wrap gap-2 border-b border-gray-800 pb-3">
+        {TABS.map(t => (
+          <button
+            key={t.key}
+            onClick={() => setActiveTab(t.key as typeof activeTab)}
+            className={`px-3 py-1.5 rounded text-xs font-bold transition-colors ${activeTab === t.key ? 'bg-green-600 text-white' : 'bg-white/5 text-gray-300 hover:bg-white/10'}`}
+          >
+            {t.label}
+          </button>
+        ))}
       </div>
 
-      {/* Detailed Technical Sections */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-        
-        {/* UG SHACKS API Integration Diagnostic */}
-        <div className="glass-panel p-6 sm:p-8 rounded-2xl space-y-4">
-          <div className="flex items-center justify-between">
-            <h3 className="text-base font-bold text-white flex items-center space-x-2">
-              <Server className="w-4 h-4 text-rose-500" />
-              <span>UG SHACKS Movie API Diagnostics</span>
+      {/* Overview Tab */}
+      {activeTab === 'overview' && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="bg-[#060817] p-5 rounded border border-gray-800 space-y-2">
+            <div className="flex items-center justify-between text-neutral-400 text-xs">
+              <span>Total Movies</span>
+              <Database className="w-4 h-4 text-blue-400" />
+            </div>
+            <div className="text-3xl font-black text-white">{movieApi.totalCount.toLocaleString()}</div>
+            <div className="text-[10px] text-emerald-400 font-semibold">In catalog</div>
+          </div>
+          <div className="bg-[#060817] p-5 rounded border border-gray-800 space-y-2">
+            <div className="flex items-center justify-between text-neutral-400 text-xs">
+              <span>Active Plans</span>
+              <CreditCard className="w-4 h-4 text-amber-400" />
+            </div>
+            <div className="text-3xl font-black text-white">
+              {Object.values(planStatus).filter(Boolean).length}/3
+            </div>
+            <div className="text-[10px] text-amber-400 font-semibold">Plans enabled</div>
+          </div>
+          <div className="bg-[#060817] p-5 rounded border border-gray-800 space-y-2">
+            <div className="flex items-center justify-between text-neutral-400 text-xs">
+              <span>Admin User</span>
+              <ShieldCheck className="w-4 h-4 text-green-400" />
+            </div>
+            <div className="text-base font-black text-white">{user?.username}</div>
+            <div className="text-[10px] text-green-400 font-semibold">{user?.email}</div>
+          </div>
+          <div className="bg-[#060817] p-5 rounded border border-gray-800 space-y-2">
+            <div className="flex items-center justify-between text-neutral-400 text-xs">
+              <span>API Status</span>
+              <Activity className="w-4 h-4 text-emerald-400" />
+            </div>
+            <div className="text-xl font-bold text-white flex items-center space-x-2">
+              <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
+              <span>Online</span>
+            </div>
+            <div className="text-[10px] text-neutral-400">Catalog active</div>
+          </div>
+        </div>
+      )}
+
+      {/* Movies & Sync Tab */}
+      {activeTab === 'movies' && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <div className="bg-[#060817] p-6 rounded border border-gray-800 space-y-4">
+            <h3 className="font-bold text-white flex items-center gap-2">
+              <RefreshCw className="w-4 h-4 text-green-400" />
+              Movie Sync Controls
             </h3>
+            <p className="text-xs text-gray-400 leading-relaxed">
+              Syncing fetches new movies from the API and <strong className="text-white">adds them to the catalog without deleting existing ones</strong>.
+              The daily cron job runs once per day (Vercel free plan).
+            </p>
             <button
-              onClick={testApiHealth}
-              className="text-xs text-rose-400 hover:text-white px-2.5 py-1 rounded bg-white/5"
+              onClick={runManualSync}
+              disabled={syncing}
+              className="w-full py-2.5 bg-green-600 hover:bg-green-500 text-white font-bold text-xs rounded transition-colors disabled:opacity-50"
             >
-              Run Diagnostic
+              {syncing ? '⏳ Syncing...' : '▶ Run Manual Movie Sync'}
+            </button>
+            {syncStatus && (
+              <div className="p-3 rounded bg-neutral-900 border border-white/10 text-xs text-neutral-300 font-mono">
+                {syncStatus}
+              </div>
+            )}
+          </div>
+          <div className="bg-[#060817] p-6 rounded border border-gray-800 space-y-3">
+            <h3 className="font-bold text-white flex items-center gap-2">
+              <Database className="w-4 h-4 text-blue-400" />
+              Catalog Stats
+            </h3>
+            <div className="space-y-2 text-xs">
+              <div className="flex justify-between py-1 border-b border-gray-800">
+                <span className="text-gray-400">Total Movies</span>
+                <span className="text-white font-bold">{movieApi.totalCount.toLocaleString()}</span>
+              </div>
+              <div className="flex justify-between py-1 border-b border-gray-800">
+                <span className="text-gray-400">Cron Job</span>
+                <span className="text-green-400 font-semibold">1× per day (Vercel free)</span>
+              </div>
+              <div className="flex justify-between py-1 border-b border-gray-800">
+                <span className="text-gray-400">Sync Mode</span>
+                <span className="text-green-400 font-semibold">Additive (never deletes)</span>
+              </div>
+              <div className="flex justify-between py-1">
+                <span className="text-gray-400">Endpoint</span>
+                <span className="text-gray-200 font-mono text-[10px]">/api/cron/sync-movies</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Notifications Tab */}
+      {activeTab === 'notifications' && (
+        <div className="max-w-2xl space-y-5">
+          <div className="bg-[#060817] p-6 rounded border border-gray-800 space-y-4">
+            <h3 className="font-bold text-white flex items-center gap-2">
+              <Bell className="w-4 h-4 text-amber-400" />
+              Send Notification
+            </h3>
+
+            <div className="flex gap-3 text-xs">
+              <label className={`flex items-center gap-2 p-3 rounded border cursor-pointer transition-colors ${notifTarget === 'all' ? 'border-green-500 bg-green-500/10 text-green-300' : 'border-gray-700 text-gray-400'}`}>
+                <input type="radio" checked={notifTarget === 'all'} onChange={() => setNotifTarget('all')} className="accent-green-500" />
+                Send to ALL Users
+              </label>
+              <label className={`flex items-center gap-2 p-3 rounded border cursor-pointer transition-colors ${notifTarget === 'individual' ? 'border-blue-500 bg-blue-500/10 text-blue-300' : 'border-gray-700 text-gray-400'}`}>
+                <input type="radio" checked={notifTarget === 'individual'} onChange={() => setNotifTarget('individual')} className="accent-blue-500" />
+                Individual User
+              </label>
+            </div>
+
+            {notifTarget === 'individual' && (
+              <input
+                type="text"
+                value={notifUserId}
+                onChange={e => setNotifUserId(e.target.value)}
+                placeholder="User ID or username"
+                className="w-full bg-[#010318] text-white text-sm rounded p-3 border border-gray-700 focus:outline-none focus:border-green-500"
+              />
+            )}
+
+            <input
+              type="text"
+              value={notifTitle}
+              onChange={e => setNotifTitle(e.target.value)}
+              placeholder="Notification title"
+              className="w-full bg-[#010318] text-white text-sm rounded p-3 border border-gray-700 focus:outline-none focus:border-green-500"
+            />
+
+            <textarea
+              value={notifMsg}
+              onChange={e => setNotifMsg(e.target.value)}
+              placeholder="Message body..."
+              rows={3}
+              className="w-full bg-[#010318] text-white text-sm rounded p-3 border border-gray-700 focus:outline-none focus:border-green-500 resize-none"
+            />
+
+            {notifSent && (
+              <div className={`text-xs p-2 rounded font-semibold ${notifSent.startsWith('✓') ? 'bg-green-900/40 text-green-400' : 'bg-red-900/40 text-red-400'}`}>
+                {notifSent}
+              </div>
+            )}
+
+            <button
+              onClick={sendNotification}
+              className="flex items-center gap-2 px-5 py-2.5 bg-green-600 hover:bg-green-500 text-white font-bold text-xs rounded transition-colors"
+            >
+              <Send className="w-3.5 h-3.5" />
+              Send Notification
             </button>
           </div>
+        </div>
+      )}
 
-          <div className="space-y-3 text-xs">
-            <div className="flex justify-between py-2 border-b border-white/5">
-              <span className="text-neutral-400">Target Endpoint</span>
-              <span className="font-mono text-neutral-300">https://movie-api.shacks.tech/</span>
+      {/* Users Tab */}
+      {activeTab === 'users' && (
+        <div className="space-y-6">
+          <div className="bg-[#060817] p-6 rounded border border-gray-800 space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="font-bold text-white flex items-center gap-2">
+                  <Users className="w-4 h-4 text-blue-400" />
+                  Registered Users ({usersList.length})
+                </h3>
+                <p className="text-xs text-gray-400 mt-0.5">
+                  Select any user to grant free access, send a message, or promote to Admin.
+                </p>
+              </div>
+              <button
+                onClick={loadUsers}
+                disabled={loadingUsers}
+                className="px-3 py-1.5 bg-white/10 hover:bg-white/20 text-white text-xs font-semibold rounded transition-colors"
+              >
+                {loadingUsers ? 'Loading...' : 'Refresh'}
+              </button>
             </div>
-            <div className="flex justify-between py-2 border-b border-white/5">
-              <span className="text-neutral-400">Provider Status</span>
-              <span className="text-amber-400 font-semibold">Active & Anti-Scraper Guarded (403 WAF)</span>
-            </div>
-            <div className="flex justify-between py-2 border-b border-white/5">
-              <span className="text-neutral-400">Adapter Behavior</span>
-              <span className="text-emerald-400 font-semibold">Graceful Resilient Fallback</span>
-            </div>
+
+            {usersList.length === 0 ? (
+              <p className="text-xs text-gray-500 py-4">No users found yet. Registered users will appear here.</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead>
+                    <tr className="border-b border-gray-800 text-gray-400 uppercase text-[10px]">
+                      <th className="py-2 pr-3">Username</th>
+                      <th className="py-2 pr-3">Email</th>
+                      <th className="py-2 pr-3">Phone</th>
+                      <th className="py-2 pr-3">Role</th>
+                      <th className="py-2 pr-3">Access</th>
+                      <th className="py-2 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-800/60">
+                    {usersList.map(u => (
+                      <tr key={u.id} className="hover:bg-white/5">
+                        <td className="py-2.5 pr-3 font-semibold text-white">{u.username}</td>
+                        <td className="py-2.5 pr-3 text-gray-300">{u.email || '—'}</td>
+                        <td className="py-2.5 pr-3 text-gray-300">
+                          {u.phone ? `${u.country_code || ''} ${u.phone}`.trim() : '—'}
+                        </td>
+                        <td className="py-2.5 pr-3">
+                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${u.role === 'admin' ? 'bg-purple-500/20 text-purple-300' : 'bg-gray-800 text-gray-300'}`}>
+                            {u.role}
+                          </span>
+                        </td>
+                        <td className="py-2.5 pr-3">
+                          {u.free_access ? (
+                            <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-500/20 text-amber-300">Free VIP</span>
+                          ) : (
+                            <span className="text-gray-500">Standard</span>
+                          )}
+                        </td>
+                        <td className="py-2.5 text-right space-x-1.5 whitespace-nowrap">
+                          <button
+                            onClick={() => setGrantUserId(u.id)}
+                            className="px-2 py-1 rounded bg-amber-600/80 hover:bg-amber-500 text-white text-[10px] font-bold"
+                          >
+                            Select
+                          </button>
+                          <button
+                            onClick={() => { setNotifTarget('individual'); setNotifUserId(u.id); setActiveTab('notifications'); }}
+                            className="px-2 py-1 rounded bg-blue-600/80 hover:bg-blue-500 text-white text-[10px] font-bold"
+                          >
+                            Notify
+                          </button>
+                          <button
+                            onClick={() => togglePromoteAdmin(u)}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded bg-purple-600/80 hover:bg-purple-500 text-white text-[10px] font-bold"
+                          >
+                            <UserPlus className="w-3 h-3" />
+                            {u.role === 'admin' ? 'Demote' : 'Make Admin'}
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
 
-          {apiProbeResult && (
-            <div className="p-3.5 rounded-xl bg-neutral-900 border border-amber-500/30 text-xs space-y-1">
-              <div className="font-bold text-amber-400 flex items-center space-x-1">
-                <AlertTriangle className="w-3.5 h-3.5" />
-                <span>Response: HTTP {apiProbeResult.code} ({apiProbeResult.status})</span>
-              </div>
-              <p className="text-neutral-400">{apiProbeResult.note}</p>
+          <div className="max-w-2xl bg-[#060817] p-6 rounded border border-gray-800 space-y-4">
+            <h3 className="font-bold text-white flex items-center gap-2">
+              <Gift className="w-4 h-4 text-amber-400" />
+              Grant Free Subscription
+            </h3>
+            <p className="text-xs text-gray-400">Select a user above or enter their User ID to grant free VIP access.</p>
+
+            <input
+              type="text"
+              value={grantUserId}
+              onChange={e => setGrantUserId(e.target.value)}
+              placeholder="User ID (click Select above)"
+              className="w-full bg-[#010318] text-white text-sm rounded p-3 border border-gray-700 focus:outline-none focus:border-green-500"
+            />
+
+            <div>
+              <label className="text-xs text-gray-400 mb-1 block">Plan to Grant</label>
+              <select
+                value={grantPlan}
+                onChange={e => setGrantPlan(e.target.value as 'daily' | 'weekly' | 'monthly')}
+                className="w-full bg-[#010318] text-white text-sm rounded p-3 border border-gray-700 focus:outline-none focus:border-green-500"
+              >
+                <option value="daily">Daily VIP (UGX 1,000)</option>
+                <option value="weekly">Weekly VIP (UGX 7,000)</option>
+                <option value="monthly">Monthly VIP (UGX 30,000)</option>
+              </select>
             </div>
-          )}
+
+            {grantMsg && (
+              <div className={`text-xs p-2 rounded font-semibold ${grantMsg.startsWith('✓') ? 'bg-green-900/40 text-green-400' : 'bg-red-900/40 text-red-400'}`}>
+                {grantMsg}
+              </div>
+            )}
+
+            <button
+              onClick={grantFreeSubscription}
+              className="flex items-center gap-2 px-5 py-2.5 bg-amber-600 hover:bg-amber-500 text-white font-bold text-xs rounded transition-colors"
+            >
+              <Gift className="w-3.5 h-3.5" />
+              Grant Free Access
+            </button>
+          </div>
         </div>
+      )}
 
-        {/* Scheduled Tasks (cron-job.org) Status */}
-        <div className="glass-panel p-6 sm:p-8 rounded-2xl space-y-4">
-          <h3 className="text-base font-bold text-white flex items-center space-x-2">
-            <RefreshCw className="w-4 h-4 text-amber-500" />
-            <span>cron-job.org Managed Automations</span>
-          </h3>
+      {/* Subscriptions Tab */}
+      {activeTab === 'subscriptions' && (
+        <div className="max-w-xl space-y-5">
+          <div className="bg-[#060817] p-6 rounded border border-gray-800 space-y-4">
+            <h3 className="font-bold text-white flex items-center gap-2">
+              <CreditCard className="w-4 h-4 text-amber-400" />
+              Enable / Disable Subscription Plans
+            </h3>
+            <p className="text-xs text-gray-400">Toggle each plan on or off. Disabled plans won't be available to new subscribers.</p>
 
-          <div className="space-y-3">
-            <div className="p-3 rounded-xl bg-white/5 flex items-center justify-between text-xs">
-              <div>
-                <span className="font-bold text-white">/api/cron/sync-movies</span>
-                <p className="text-[11px] text-neutral-400">Syncs catalog metadata every 12 hours</p>
+            {(['daily', 'weekly', 'monthly'] as const).map(plan => (
+              <div key={plan} className="flex items-center justify-between p-4 bg-[#010318] rounded border border-gray-800">
+                <div>
+                  <p className="text-sm font-bold text-white capitalize">{plan} Plan</p>
+                  <p className="text-xs text-gray-400">
+                    UGX {plan === 'daily' ? '1,000' : plan === 'weekly' ? '7,000' : '30,000'} / {plan}
+                  </p>
+                </div>
+                <button
+                  onClick={() => togglePlan(plan)}
+                  className={`flex items-center gap-1 text-xs font-bold px-3 py-1.5 rounded transition-colors ${planStatus[plan] ? 'bg-green-600 text-white' : 'bg-gray-700 text-gray-400'}`}
+                >
+                  {planStatus[plan] ? <ToggleRight className="w-4 h-4" /> : <ToggleLeft className="w-4 h-4" />}
+                  {planStatus[plan] ? 'Enabled' : 'Disabled'}
+                </button>
               </div>
-              <span className="text-emerald-400 font-mono text-[11px]">200 OK</span>
-            </div>
+            ))}
+          </div>
+        </div>
+      )}
 
-            <div className="p-3 rounded-xl bg-white/5 flex items-center justify-between text-xs">
-              <div>
-                <span className="font-bold text-white">/api/cron/check-api</span>
-                <p className="text-[11px] text-neutral-400">Monitors external API status every 15 mins</p>
+      {/* Settings Tab */}
+      {activeTab === 'settings' && (
+        <div className="max-w-xl space-y-5">
+          <div className="bg-[#060817] p-6 rounded border border-gray-800 space-y-4">
+            <h3 className="font-bold text-white flex items-center gap-2">
+              <Settings className="w-4 h-4 text-gray-400" />
+              Site Settings
+            </h3>
+            <div className="space-y-3 text-xs">
+              <div className="flex justify-between py-2 border-b border-gray-800">
+                <span className="text-gray-400">Site Name</span>
+                <span className="text-white font-bold">EliteWatch UG</span>
               </div>
-              <span className="text-emerald-400 font-mono text-[11px]">200 OK</span>
-            </div>
-
-            <div className="p-3 rounded-xl bg-white/5 flex items-center justify-between text-xs">
-              <div>
-                <span className="font-bold text-white">/api/cron/expire-subscriptions</span>
-                <p className="text-[11px] text-neutral-400">Checks & flags expired subscriptions daily</p>
+              <div className="flex justify-between py-2 border-b border-gray-800">
+                <span className="text-gray-400">Support WhatsApp</span>
+                <a href="https://wa.me/+256741793565" className="text-green-400">0741793565</a>
               </div>
-              <span className="text-emerald-400 font-mono text-[11px]">200 OK</span>
+              <div className="flex justify-between py-2 border-b border-gray-800">
+                <span className="text-gray-400">Payment Provider</span>
+                <span className="text-white">Marz Pay (wallet.wearemarz.com)</span>
+              </div>
+              <div className="flex justify-between py-2 border-b border-gray-800">
+                <span className="text-gray-400">Currency</span>
+                <span className="text-white">UGX (Uganda Shillings)</span>
+              </div>
+              <div className="flex justify-between py-2">
+                <span className="text-gray-400">Hosting</span>
+                <span className="text-white">Vercel (Free Plan — 1 cron/day)</span>
+              </div>
             </div>
           </div>
         </div>
-      </div>
+      )}
     </div>
   );
 };

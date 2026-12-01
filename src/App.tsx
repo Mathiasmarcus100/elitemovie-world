@@ -2,6 +2,7 @@ import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-d
 import { AuthProvider } from './lib/auth';
 import { Navbar } from './components/layout/Navbar';
 import { Footer } from './components/layout/Footer';
+import { NotificationPopup } from './components/NotificationPopup';
 import { Home } from './pages/Home';
 import { Movies } from './pages/Movies';
 import { MovieDetails } from './pages/MovieDetails';
@@ -21,6 +22,7 @@ export function App() {
       <Router>
         <div className="min-h-screen flex flex-col bg-[#0a0a0c] text-white selection:bg-rose-600 selection:text-white">
           <Navbar />
+          <NotificationPopup />
           <main className="flex-1 pb-16">
             <Routes>
               <Route path="/" element={<Home />} />

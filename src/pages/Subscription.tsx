@@ -49,9 +49,22 @@ const PLAN_CONFIGS = [
 
 const MARZ_WALLET_URL = 'https://wallet.wearemarz.com';
 
+const MARZ_MARKETS = [
+  { code: 'UG', label: 'Uganda (UG)' },
+  { code: 'KE', label: 'Kenya (KE)' },
+  { code: 'RW', label: 'Rwanda (RW)' },
+  { code: 'TZ', label: 'Tanzania (TZ)' },
+  { code: 'CD', label: 'DR Congo (CD)' },
+  { code: 'ZM', label: 'Zambia (ZM)' },
+  { code: 'CM', label: 'Cameroon (CM)' },
+  { code: 'GH', label: 'Ghana (GH)' },
+  { code: 'NG', label: 'Nigeria (NG)' },
+];
+
 export const Subscription: React.FC = () => {
   const { subscription, updateSubscription, user } = useAuth();
   const [initiating, setInitiating] = useState<string | null>(null);
+  const [country, setCountry] = useState('UG');
   const [phoneNumber, setPhoneNumber] = useState(user?.phone || '');
   const [sendingStk, setSendingStk] = useState(false);
   const [payMsg, setPayMsg] = useState('');
@@ -125,7 +138,7 @@ export const Subscription: React.FC = () => {
           userId: user.id,
           plan: initiating,
           phoneNumber: phoneNumber.trim(),
-          country: 'UG',
+          country,
         }),
       });
       const data = await res.json();
@@ -221,6 +234,21 @@ export const Subscription: React.FC = () => {
       {initiating && initiating !== 'free' && (
         <div className="max-w-md mx-auto p-5 bg-[#060817] border border-green-500/40 rounded space-y-4">
           <h3 className="text-sm font-bold text-white">Marz Pay Mobile Money Checkout ({initiating.toUpperCase()})</h3>
+
+          <div className="space-y-2">
+            <label className="text-[11px] font-bold text-gray-400 uppercase">Market / Country</label>
+            <select
+              value={country}
+              onChange={e => setCountry(e.target.value)}
+              className="w-full bg-[#010318] text-white text-sm rounded p-3 border border-gray-700 focus:outline-none focus:border-green-500"
+            >
+              {MARZ_MARKETS.map(m => (
+                <option key={m.code} value={m.code}>
+                  {m.label}
+                </option>
+              ))}
+            </select>
+          </div>
 
           <div className="space-y-2">
             <label className="text-[11px] font-bold text-gray-400 uppercase">Mobile Money Number (MTN / Airtel)</label>

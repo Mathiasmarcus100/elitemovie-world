@@ -20,6 +20,19 @@ export interface MarzPayCollectResponse {
   };
 }
 
+const COUNTRY_CALLING_CODES: Record<string, string> = {
+  UG: '256',
+  KE: '254',
+  RW: '250',
+  TZ: '255',
+  CD: '243',
+  ZM: '260',
+  CM: '237',
+  GH: '233',
+  NG: '234',
+  ZA: '27',
+};
+
 export class MarzPayClient {
   static getAuthHeader(): string {
     if (MARZPAY_BASIC_AUTH) {
@@ -36,28 +49,25 @@ export class MarzPayClient {
     return Boolean(MARZPAY_BASIC_AUTH || (MARZPAY_API_KEY && MARZPAY_API_SECRET) || MARZPAY_API_KEY);
   }
 
-  static formatPhoneNumber(phoneNumber: string, country: 'UG' | 'KE' = 'UG'): string {
+  static formatPhoneNumber(phoneNumber: string, country = 'UG'): string {
     const clean = phoneNumber.replace(/[^0-9+]/g, '');
     if (clean.startsWith('+')) return clean;
 
-    if (country === 'UG') {
-      if (clean.startsWith('256')) return `+${clean}`;
-      if (clean.startsWith('0')) return `+256${clean.substring(1)}`;
-      if (clean.startsWith('7')) return `+256${clean}`;
-    } else if (country === 'KE') {
-      if (clean.startsWith('254')) return `+${clean}`;
-      if (clean.startsWith('0')) return `+254${clean.substring(1)}`;
-      if (clean.startsWith('7') || clean.startsWith('1')) return `+254${clean}`;
+    const code = COUNTRY_CALLING_CODES[country.toUpperCase()];
+    if (code) {
+      if (clean.startsWith(code)) return `+${clean}`;
+      if (clean.startsWith('0')) return `+${code}${clean.substring(1)}`;
+      return `+${code}${clean}`;
     }
 
-    return clean.startsWith('+') ? clean : `+${clean}`;
+    return `+${clean}`;
   }
 
   static async collectMoney(params: {
     amount: number;
     phoneNumber: string;
-    country?: 'UG' | 'KE';
-    currency?: 'UGX' | 'KES';
+    country?: string;
+    currency?: string;
     description: string;
     reference?: string;
     callbackUrl: string;
@@ -67,8 +77,8 @@ export class MarzPayClient {
       throw new Error('MarzPay credentials are not configured.');
     }
 
-    const country = params.country || 'UG';
-    const currency = params.currency || 'UGX';
+    const country = (params.country || 'UG').trim().toUpperCase();
+    const currency = (params.currency || 'UGX').trim().toUpperCase();
     const formattedPhone = this.formatPhoneNumber(params.phoneNumber, country);
     const reference = params.reference || crypto.randomUUID();
 

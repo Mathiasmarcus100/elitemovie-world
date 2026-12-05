@@ -65,11 +65,13 @@ export const Navbar: React.FC = () => {
 
           {/* Mobile icons */}
           <div className="flex items-center space-x-1 lg:hidden">
-            <Link to="/search" className="p-1.5 text-gray-200 hover:text-green-500">
-              <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth="1.5" stroke="currentColor" className="size-5">
-                <path strokeLinecap="round" strokeLinejoin="round" d="m21 21-5.197-5.197m0 0A7.5 7.5 0 1 0 5.196 5.196a7.5 7.5 0 0 0 10.607 10.607Z" />
-              </svg>
-            </Link>
+            {user && (
+              <Link to="/search" className="p-1.5 text-gray-200 hover:text-green-500">
+                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth="1.5" stroke="currentColor" className="size-5">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="m21 21-5.197-5.197m0 0A7.5 7.5 0 1 0 5.196 5.196a7.5 7.5 0 0 0 10.607 10.607Z" />
+                </svg>
+              </Link>
+            )}
             {user && (
               <button onClick={() => toggleDropdown('notifications')} className="relative p-1.5 text-gray-200 hover:text-green-500">
                 <Bell className="size-5" />
@@ -94,7 +96,8 @@ export const Navbar: React.FC = () => {
         {/* Desktop Nav */}
         <div className="hidden lg:flex flex-row items-center">
           <ul className="flex items-center text-xs font-bold nav-list">
-
+            {user && (
+              <>
             {/* Latest Movies */}
             <li className="py-2 px-1">
               <Link to="/movies" className="inline-block px-3 py-2 rounded-md hover:text-green-500 text-nowrap transition-colors">
@@ -175,6 +178,8 @@ export const Navbar: React.FC = () => {
                 Watchlist
               </Link>
             </li>
+              </>
+            )}
 
             {/* My Account Dropdown */}
             <li className="py-2 px-1 relative">
@@ -289,6 +294,7 @@ export const Navbar: React.FC = () => {
             )}
 
             {/* Search */}
+            {user && (
             <li className="relative flex items-center">
               {showSearchInput ? (
                 <form onSubmit={handleSearchSubmit} className="flex items-center">
@@ -320,6 +326,7 @@ export const Navbar: React.FC = () => {
                 </button>
               )}
             </li>
+            )}
           </ul>
         </div>
 
@@ -342,23 +349,27 @@ export const Navbar: React.FC = () => {
         {/* Mobile Menu */}
         {mobileMenuOpen && (
           <div className="w-full lg:hidden pt-4 pb-2 border-t border-gray-800 mt-3 space-y-2 text-sm font-bold">
-            <form onSubmit={handleSearchSubmit} className="flex">
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={e => setSearchQuery(e.target.value)}
-                placeholder="Search movies, VJs..."
-                className="flex-1 bg-[#0a0d24] text-white text-xs px-3 py-2 rounded-l border border-gray-700 focus:border-green-500 focus:outline-none"
-              />
-              <button type="submit" className="bg-green-500 px-4 py-2 text-white text-xs font-bold rounded-r">
-                Search
-              </button>
-            </form>
+            {user && (
+              <>
+                <form onSubmit={handleSearchSubmit} className="flex">
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={e => setSearchQuery(e.target.value)}
+                    placeholder="Search movies, VJs..."
+                    className="flex-1 bg-[#0a0d24] text-white text-xs px-3 py-2 rounded-l border border-gray-700 focus:border-green-500 focus:outline-none"
+                  />
+                  <button type="submit" className="bg-green-500 px-4 py-2 text-white text-xs font-bold rounded-r">
+                    Search
+                  </button>
+                </form>
 
-            <Link to="/movies" onClick={() => setMobileMenuOpen(false)} className="block px-3 py-2 rounded hover:text-green-500">Latest Movies</Link>
-            <Link to="/movies?type=series" onClick={() => setMobileMenuOpen(false)} className="block px-3 py-2 rounded hover:text-green-500">Series</Link>
-            <Link to="/movies?genre=Action" onClick={() => setMobileMenuOpen(false)} className="block px-3 py-2 rounded hover:text-green-500">Genre</Link>
-            <Link to="/my-list" onClick={() => setMobileMenuOpen(false)} className="block px-3 py-2 rounded hover:text-green-500">Watchlist</Link>
+                <Link to="/movies" onClick={() => setMobileMenuOpen(false)} className="block px-3 py-2 rounded hover:text-green-500">Latest Movies</Link>
+                <Link to="/movies?type=series" onClick={() => setMobileMenuOpen(false)} className="block px-3 py-2 rounded hover:text-green-500">Series</Link>
+                <Link to="/movies?genre=Action" onClick={() => setMobileMenuOpen(false)} className="block px-3 py-2 rounded hover:text-green-500">Genre</Link>
+                <Link to="/my-list" onClick={() => setMobileMenuOpen(false)} className="block px-3 py-2 rounded hover:text-green-500">Watchlist</Link>
+              </>
+            )}
             <Link to="/subscription" onClick={() => setMobileMenuOpen(false)} className="block px-3 py-2 rounded text-amber-400">👑 VIP Subscription</Link>
             {user ? (
               <>

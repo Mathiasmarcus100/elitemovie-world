@@ -13,8 +13,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(405).json({ success: false, message: 'Method not allowed' });
   }
 
-  const { userId, plan, phoneNumber, country = 'UG' } = req.body || {};
+  const { userId, plan, phoneNumber, country = 'UG', currency = 'UGX' } = req.body || {};
   const planCfg = PLAN_CONFIG[String(plan)];
+  const normalizedCountry = String(country || 'UG').trim().toUpperCase();
+  const normalizedCurrency = String(currency || 'UGX').trim().toUpperCase();
 
   if (!userId || !planCfg || !phoneNumber) {
     return res.status(400).json({
@@ -51,8 +53,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const { reference, response } = await MarzPayClient.collectMoney({
       amount: planCfg.amount,
       phoneNumber: String(phoneNumber),
-      country: country === 'KE' ? 'KE' : 'UG',
-      currency: 'UGX',
+      country: normalizedCountry,
+      currency: normalizedCurrency,
       description: `EliteWatch ${planCfg.label} Subscription`,
       callbackUrl,
       metadata: {

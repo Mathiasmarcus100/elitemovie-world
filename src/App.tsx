@@ -15,6 +15,7 @@ import { Profile } from './pages/Profile';
 import { Login } from './pages/Login';
 import { Register } from './pages/Register';
 import { Admin } from './pages/Admin';
+import { AdminMovieGate } from './components/auth/AdminMovieGate';
 
 export function App() {
   return (
@@ -25,13 +26,13 @@ export function App() {
           <NotificationPopup />
           <main className="flex-1 pb-16">
             <Routes>
-              <Route path="/" element={<Home />} />
-              <Route path="/movies" element={<Movies />} />
-              <Route path="/movie/:id" element={<MovieDetails />} />
-              <Route path="/categories" element={<Categories />} />
-              <Route path="/search" element={<Search />} />
-              <Route path="/my-list" element={<MyList />} />
-              <Route path="/history" element={<WatchHistory />} />
+              <Route path="/" element={<AdminMovieGate><Home /></AdminMovieGate>} />
+              <Route path="/movies" element={<AdminMovieGate><Movies /></AdminMovieGate>} />
+              <Route path="/movie/:id" element={<AdminMovieGate><MovieDetails /></AdminMovieGate>} />
+              <Route path="/categories" element={<AdminMovieGate><Categories /></AdminMovieGate>} />
+              <Route path="/search" element={<AdminMovieGate><Search /></AdminMovieGate>} />
+              <Route path="/my-list" element={<AdminMovieGate><MyList /></AdminMovieGate>} />
+              <Route path="/history" element={<AdminMovieGate><WatchHistory /></AdminMovieGate>} />
               <Route path="/subscription" element={<Subscription />} />
               <Route path="/profile" element={<Profile />} />
               <Route path="/login" element={<Login />} />

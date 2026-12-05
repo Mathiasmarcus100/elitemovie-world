@@ -45,7 +45,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
 
     const tx = await MarzPayClient.checkTransaction(reference);
-    const txStatus = String(tx.data?.status || tx.status || '').toLowerCase();
+    const nestedTx = (tx.data?.transaction as Record<string, unknown> | undefined) || undefined;
+    const txStatus = String(nestedTx?.status || tx.data?.status || tx.status || '').toLowerCase();
     const isSuccess = ['completed', 'successful', 'success', 'paid', 'verified'].includes(txStatus);
 
     if (!isSuccess) {

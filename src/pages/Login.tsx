@@ -38,10 +38,10 @@ export const Login: React.FC = () => {
 
   if (resetMode) {
     return (
-      <main className="container mx-auto flex flex-col justify-center items-center p-4 py-12">
+      <main className="container mx-auto min-h-[calc(100vh-12rem)] flex flex-col justify-center items-center px-4 py-8 sm:py-12">
         <form
           onSubmit={handleReset}
-          className="p-8 bg-slate-100 rounded-sm w-full lg:w-[32vw] mb-8 text-gray-800 shadow-2xl"
+          className="p-5 sm:p-8 bg-slate-100 rounded-lg w-full max-w-md mx-auto mb-8 text-gray-800 shadow-2xl"
         >
           <div className="text-center mb-6">
             <span className="text-2xl font-black text-gray-900">
@@ -93,10 +93,10 @@ export const Login: React.FC = () => {
   }
 
   return (
-    <main className="container mx-auto flex flex-col justify-center items-center p-4 py-12">
+    <main className="container mx-auto min-h-[calc(100vh-12rem)] flex flex-col justify-center items-center px-4 py-8 sm:py-12">
       <form
         onSubmit={handleSubmit}
-        className="p-8 bg-slate-100 rounded-sm w-full lg:w-[32vw] mb-8 text-gray-800 shadow-2xl"
+        className="p-5 sm:p-8 bg-slate-100 rounded-lg w-full max-w-md mx-auto mb-8 text-gray-800 shadow-2xl"
       >
         <div className="text-center mb-6">
           <span className="text-2xl font-black text-gray-900">
@@ -143,7 +143,7 @@ export const Login: React.FC = () => {
         </div>
 
         {/* Stay logged in + forgot password */}
-        <div className="flex items-center justify-between mt-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 mt-3">
           <label className="flex items-center gap-2 text-xs text-gray-600 cursor-pointer">
             <input
               type="checkbox"

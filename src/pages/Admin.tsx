@@ -314,7 +314,7 @@ export const Admin: React.FC = () => {
           </div>
           <div className="bg-[#060817] p-5 rounded border border-gray-800 space-y-2">
             <div className="flex items-center justify-between text-neutral-400 text-xs">
-              <span>API Status</span>
+              <span>Catalog Status</span>
               <Activity className="w-4 h-4 text-emerald-400" />
             </div>
             <div className="text-xl font-bold text-white flex items-center space-x-2">
@@ -335,8 +335,7 @@ export const Admin: React.FC = () => {
               Movie Sync Controls
             </h3>
             <p className="text-xs text-gray-400 leading-relaxed">
-              Syncing fetches new movies from the API and <strong className="text-white">adds them to the catalog without deleting existing ones</strong>.
-              The daily cron job runs once per day (Vercel free plan).
+              Syncing fetches new movies from the catalog provider and <strong className="text-white">adds them to the catalog without deleting existing ones</strong>.
             </p>
             <button
               onClick={runManualSync}
@@ -370,8 +369,8 @@ export const Admin: React.FC = () => {
                 <span className="text-green-400 font-semibold">Additive (never deletes)</span>
               </div>
               <div className="flex justify-between py-1">
-                <span className="text-gray-400">Endpoint</span>
-                <span className="text-gray-200 font-mono text-[10px]">/api/cron/sync-movies</span>
+                <span className="text-gray-400">Auto Sync</span>
+                <span className="text-green-400 font-semibold">Scheduled</span>
               </div>
             </div>
           </div>

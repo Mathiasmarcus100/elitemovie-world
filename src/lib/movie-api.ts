@@ -1,12 +1,10 @@
 import { Movie, ApiResponse } from './movie-api-types';
 import { mapRawToMovie, RawCatalogMovie } from './movie-api-mappers';
-import catalogJson from './ugshacks_catalog.json';
-
-const UPSTREAM_API_BASE = 'https://movie-api.shacks.tech';
+import catalogJson from './movies_catalog.json';
 
 /**
  * EliteWatch Movie API Client
- * Uses the local catalog + live API fetch with additive sync (never deletes existing movies).
+ * Uses the local catalog + serverless proxy fetch with additive sync (never deletes existing movies).
  */
 class MovieApiClient {
   private masterCatalog: Movie[] = [];
@@ -44,7 +42,7 @@ class MovieApiClient {
   async fetchFromApi(): Promise<{ added: number; total: number }> {
     let added = 0;
 
-    // 1. Try serverless proxy first
+    // Fetch via serverless proxy
     try {
       const proxyRes = await fetch('/api/movies', { signal: AbortSignal.timeout(5000) });
       if (proxyRes.ok) {
@@ -55,28 +53,6 @@ class MovieApiClient {
       }
     } catch {
       /* continue */
-    }
-
-    // 2. Try direct upstream endpoints
-    for (const path of ['/movies', '/latest']) {
-      try {
-        const res = await fetch(`${UPSTREAM_API_BASE}${path}`, {
-          headers: { 'User-Agent': 'Mozilla/5.0 EliteWatch/1.0' },
-          signal: AbortSignal.timeout(5000),
-        });
-        if (res.ok) {
-          const data = await res.json();
-          const raw: RawCatalogMovie[] = [
-            ...(Array.isArray(data) ? data : []),
-            ...(data.movies || []),
-            ...(data.latest || []),
-            ...(data.series || []).map((s: RawCatalogMovie) => ({ ...s, is_series: true })),
-          ];
-          added += this.addMovies(raw.map(mapRawToMovie));
-        }
-      } catch {
-        /* silent */
-      }
     }
 
     return { added, total: this.masterCatalog.length };
@@ -126,10 +102,9 @@ class MovieApiClient {
     if (searchParam) {
       let liveResults: Movie[] = [];
 
-      // Try serverless proxy search first, then direct upstream search
+      // Search via serverless proxy
       for (const url of [
         `/api/movies?q=${encodeURIComponent(searchParam)}`,
-        `${UPSTREAM_API_BASE}/search?q=${encodeURIComponent(searchParam)}`,
       ]) {
         try {
           const liveRes = await fetch(url, { signal: AbortSignal.timeout(4500) });

@@ -87,18 +87,28 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       if (onProgressRef.current) onProgressRef.current(Math.floor(video.currentTime), Math.floor(video.duration || 0));
     };
     const handleEnded = () => setIsPlaying(false);
-    const handleFullscreenChange = () => setIsFullscreen(!!document.fullscreenElement);
+    const handleFullscreenChange = () => {
+      const doc = document as Document & { webkitFullscreenElement?: Element | null };
+      setIsFullscreen(Boolean(doc.fullscreenElement || doc.webkitFullscreenElement));
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setRotated(false);
+    };
 
     video.addEventListener('loadedmetadata', handleLoadedMetadata);
     video.addEventListener('timeupdate', handleTimeUpdate);
     video.addEventListener('ended', handleEnded);
     document.addEventListener('fullscreenchange', handleFullscreenChange);
+    document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
+    window.addEventListener('keydown', handleKeyDown);
 
     return () => {
       video.removeEventListener('loadedmetadata', handleLoadedMetadata);
       video.removeEventListener('timeupdate', handleTimeUpdate);
       video.removeEventListener('ended', handleEnded);
       document.removeEventListener('fullscreenchange', handleFullscreenChange);
+      document.removeEventListener('webkitfullscreenchange', handleFullscreenChange);
+      window.removeEventListener('keydown', handleKeyDown);
     };
   }, [streamUrl, initialProgressSeconds]);
 
@@ -138,28 +148,58 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   };
 
   const toggleFullscreen = async () => {
-    if (!containerRef.current) return;
-    if (!document.fullscreenElement) {
-      try { await containerRef.current.requestFullscreen(); } catch { /* ignore */ }
+    const container = containerRef.current as (HTMLDivElement & { webkitRequestFullscreen?: () => Promise<void> }) | null;
+    const video = videoRef.current as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null;
+    const doc = document as Document & { webkitFullscreenElement?: Element | null; webkitExitFullscreen?: () => Promise<void> };
+
+    if (!doc.fullscreenElement && !doc.webkitFullscreenElement) {
+      if (container?.requestFullscreen) {
+        try {
+          await container.requestFullscreen();
+          return;
+        } catch { /* fallback below */ }
+      }
+      if (container?.webkitRequestFullscreen) {
+        try {
+          await container.webkitRequestFullscreen();
+          return;
+        } catch { /* fallback below */ }
+      }
+      if (video?.webkitEnterFullscreen) {
+        try {
+          video.webkitEnterFullscreen();
+          return;
+        } catch { /* ignore */ }
+      }
     } else {
-      try { await document.exitFullscreen(); } catch { /* ignore */ }
+      try {
+        if (doc.exitFullscreen) await doc.exitFullscreen();
+        else if (doc.webkitExitFullscreen) await doc.webkitExitFullscreen();
+      } catch { /* ignore */ }
     }
   };
 
   const handleRotate = async () => {
-    setRotated(r => !r);
-    // On mobile, try screen orientation API
+    const nextRotated = !rotated;
     if ('screen' in window && 'orientation' in window.screen) {
       try {
-        const so = (window.screen as unknown as { orientation: { lock: (o: string) => Promise<void>; unlock: () => void } }).orientation;
-        if (!rotated) {
-          await containerRef.current?.requestFullscreen();
+        const so = (window.screen as unknown as { orientation: { lock?: (o: string) => Promise<void>; unlock?: () => void } }).orientation;
+        if (nextRotated && so.lock) {
+          if (!document.fullscreenElement && containerRef.current?.requestFullscreen) {
+            await containerRef.current.requestFullscreen();
+          }
           await so.lock('landscape');
-        } else {
+          setRotated(false);
+          return;
+        } else if (!nextRotated && so.unlock) {
           so.unlock();
         }
-      } catch { /* not supported on desktop */ }
+      } catch {
+        // Fallback to CSS rotated fullscreen overlay when orientation lock is unsupported
+      }
     }
+    setRotated(nextRotated);
+    resetHideTimer();
   };
 
   const changeSpeed = (speed: number) => {
@@ -171,11 +211,10 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
 
   const handleDownload = () => {
     if (!streamUrl) return;
+    const safeName = `${title.replace(/[^a-z0-9]/gi, '_')}_EliteWatch.mp4`;
     const a = document.createElement('a');
-    a.href = streamUrl;
-    a.download = title + '.mp4';
-    a.target = '_blank';
-    a.rel = 'noreferrer';
+    a.href = `/api/download?url=${encodeURIComponent(streamUrl)}&filename=${encodeURIComponent(safeName)}`;
+    a.download = safeName;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -205,7 +244,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
             Stream link not available yet for this title. Check back soon or contact support.
           </p>
           <div className="p-3 rounded-lg bg-white/5 border border-white/10 text-xs text-neutral-400">
-            Status: <span className="text-amber-400 font-medium">Metadata Ready • Awaiting Stream Provider</span>
+            Status: <span className="text-amber-400 font-medium">Coming Soon • Video Stream Unavailable</span>
           </div>
         </div>
       </div>
@@ -213,14 +252,19 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   }
 
   return (
-    <div
-      ref={containerRef}
-      onMouseMove={resetHideTimer}
-      onTouchStart={resetHideTimer}
-      onClick={() => { if (!showControls) resetHideTimer(); }}
-      className={`relative w-full overflow-hidden bg-black group select-none shadow-2xl ${rotated ? 'rotate-90 origin-center' : ''}`}
-      style={{ aspectRatio: rotated ? '9/16' : '16/9', borderRadius: '12px' }}
-    >
+    <div className={rotated ? 'fixed inset-0 z-50 bg-black flex items-center justify-center overflow-hidden' : ''}>
+      <div
+        ref={containerRef}
+        onMouseMove={resetHideTimer}
+        onTouchStart={resetHideTimer}
+        onClick={() => { if (!showControls) resetHideTimer(); }}
+        className={`relative overflow-hidden bg-black group select-none shadow-2xl ${rotated ? 'shrink-0' : 'w-full'}`}
+        style={
+          rotated
+            ? { width: '100vh', height: '100vw', transform: 'rotate(90deg)', borderRadius: '0px' }
+            : { aspectRatio: isFullscreen ? undefined : '16/9', height: isFullscreen ? '100%' : undefined, borderRadius: isFullscreen ? '0px' : '12px' }
+        }
+      >
       <video
         ref={videoRef}
         src={streamUrl}
@@ -387,6 +431,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
           </div>
         </div>
       </div>
+    </div>
     </div>
   );
 };

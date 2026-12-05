@@ -67,11 +67,10 @@ export const MovieDetails: React.FC = () => {
     }
 
     const safeName = `${movie.title.replace(/[^a-z0-9]/gi, '_')}_EliteWatch.mp4`;
+    const downloadHref = `/api/download?url=${encodeURIComponent(movie.stream_url)}&filename=${encodeURIComponent(safeName)}`;
     const link = document.createElement('a');
-    link.href = movie.stream_url;
+    link.href = downloadHref;
     link.download = safeName;
-    link.target = '_blank';
-    link.rel = 'noopener noreferrer';
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);

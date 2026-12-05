@@ -78,21 +78,24 @@ export class MarzPayClient {
     }
 
     const country = (params.country || 'UG').trim().toUpperCase();
-    const currency = (params.currency || 'UGX').trim().toUpperCase();
     const formattedPhone = this.formatPhoneNumber(params.phoneNumber, country);
     const reference = params.reference || crypto.randomUUID();
 
-    const payload = {
+    const payload: Record<string, unknown> = {
       amount: Math.round(params.amount),
       phone_number: formattedPhone,
       country,
-      currency,
-      method: 'mobile_money',
       description: params.description,
       reference,
-      callback_url: params.callbackUrl,
-      metadata: params.metadata || {},
     };
+
+    if (params.callbackUrl && /^https:\/\/(?!localhost|127\.0\.0\.1)/i.test(params.callbackUrl)) {
+      payload.callback_url = params.callbackUrl;
+    }
+
+    if (params.metadata && Object.keys(params.metadata).length > 0) {
+      payload.metadata = params.metadata;
+    }
 
     const endpoint = `${MARZPAY_API_URL.replace(/\/+$/, '')}/collect-money`;
     const res = await fetch(endpoint, {
@@ -105,9 +108,17 @@ export class MarzPayClient {
       body: JSON.stringify(payload),
     });
 
-    const data = (await res.json()) as MarzPayCollectResponse;
+    const rawText = await res.text();
+    let data: MarzPayCollectResponse & { errors?: Record<string, string[]> };
+    try {
+      data = rawText ? JSON.parse(rawText) : { status: 'error' };
+    } catch {
+      throw new Error(`Payment gateway returned invalid response (${res.status})`);
+    }
+
     if (!res.ok) {
-      throw new Error(data.message || `Payment gateway error (${res.status})`);
+      const validationMsg = data.errors ? Object.values(data.errors).flat().join(' ') : '';
+      throw new Error(validationMsg || data.message || `Payment gateway error (${res.status})`);
     }
 
     return { reference, response: data };
@@ -127,7 +138,13 @@ export class MarzPayClient {
       },
     });
 
-    const data = (await res.json()) as MarzPayCollectResponse;
+    const rawText = await res.text();
+    let data: MarzPayCollectResponse;
+    try {
+      data = rawText ? JSON.parse(rawText) : { status: 'error' };
+    } catch {
+      throw new Error(`Verification returned invalid response (${res.status})`);
+    }
     if (!res.ok) {
       throw new Error(data.message || `Verification error (${res.status})`);
     }

@@ -115,6 +115,92 @@ export const Subscription: React.FC = () => {
     }
   }, []);
 
+  useEffect(() => {
+    if (!marzRef.trim() || !initiating || !user) return;
+    let active = true;
+    const currentRef = marzRef.trim();
+    const currentPlan = initiating as SubscriptionPlan;
+
+    const activatePlan = async (source: string) => {
+      if (!active) return;
+      active = false;
+      await updateSubscription(currentPlan);
+      setVerifyMsg(`✓ Payment verified (${source})! Your ${currentPlan} plan is now active.`);
+      setMarzRef('');
+      setInitiating(null);
+      setVerifying(false);
+    };
+
+    // 1. WebSocket (Supabase Realtime) listener for instant payment/subscription approval
+    const channel = isSupabaseConfigured()
+      ? supabase
+          .channel(`payment-ws-${currentRef}`)
+          .on(
+            'postgres_changes',
+            {
+              event: '*',
+              schema: 'public',
+              table: 'payments',
+              filter: `provider_transaction_id=eq.${currentRef}`,
+            },
+            payload => {
+              const row = payload.new as { status?: string };
+              if (row?.status === 'verified') {
+                activatePlan('WebSocket');
+              } else if (row?.status === 'failed') {
+                setVerifyMsg('⚠ Payment failed or was cancelled. Please try again.');
+              }
+            }
+          )
+          .on(
+            'postgres_changes',
+            {
+              event: 'INSERT',
+              schema: 'public',
+              table: 'subscriptions',
+              filter: `user_id=eq.${user.id}`,
+            },
+            payload => {
+              const row = payload.new as { status?: string };
+              if (row?.status === 'active') {
+                activatePlan('WebSocket');
+              }
+            }
+          )
+          .subscribe()
+      : null;
+
+    // 2. Automatic background verification check every 5s until approved
+    const interval = setInterval(async () => {
+      if (!active) return;
+      try {
+        const res = await fetch('/api/payments/verify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            reference: currentRef,
+            userId: user.id,
+            plan: currentPlan,
+          }),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data.verified) {
+            await activatePlan('Auto-Verified');
+          }
+        }
+      } catch {
+        /* ignore transient network errors during background check */
+      }
+    }, 5000);
+
+    return () => {
+      active = false;
+      clearInterval(interval);
+      if (channel) supabase.removeChannel(channel);
+    };
+  }, [marzRef, initiating, user, updateSubscription]);
+
   const isExpired = !subscription || subscription.status !== 'active' || new Date(subscription.expires_at) < new Date();
 
   const handleSubscribe = async (plan: SubscriptionPlan) => {

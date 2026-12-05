@@ -8,14 +8,22 @@ import {
   Lock, Bell, Gift, Settings, ToggleLeft, ToggleRight, Send, UserPlus,
 } from 'lucide-react';
 
-// Subscription plan toggles (stored in localStorage for demo)
+// Subscription plan toggles & prices
 const DEFAULT_PLAN_STATUS = { daily: true, weekly: true, monthly: true };
+const DEFAULT_PLAN_PRICES = { daily: 1000, weekly: 7000, monthly: 30000 };
 
 function getStoredPlanStatus() {
   try {
     const saved = localStorage.getItem('ew_plan_status');
     return saved ? JSON.parse(saved) : DEFAULT_PLAN_STATUS;
   } catch { return DEFAULT_PLAN_STATUS; }
+}
+
+function getStoredPlanPrices(): Record<'daily' | 'weekly' | 'monthly', number> {
+  try {
+    const saved = localStorage.getItem('ew_plan_prices');
+    return saved ? { ...DEFAULT_PLAN_PRICES, ...JSON.parse(saved) } : DEFAULT_PLAN_PRICES;
+  } catch { return DEFAULT_PLAN_PRICES; }
 }
 
 export const Admin: React.FC = () => {
@@ -35,12 +43,14 @@ export const Admin: React.FC = () => {
 
   // Plan settings
   const [planStatus, setPlanStatus] = useState<Record<string, boolean>>(getStoredPlanStatus);
+  const [planPrices, setPlanPrices] = useState<Record<'daily' | 'weekly' | 'monthly', number>>(getStoredPlanPrices);
+  const [priceSaveMsg, setPriceSaveMsg] = useState('');
 
   // Users
   const [usersList, setUsersList] = useState<UserProfile[]>([]);
   const [loadingUsers, setLoadingUsers] = useState(false);
   const [grantUserId, setGrantUserId] = useState('');
-  const [grantPlan, setGrantPlan] = useState<'daily' | 'weekly' | 'monthly'>('monthly');
+  const [grantPlan, setGrantPlan] = useState<'free' | 'daily' | 'weekly' | 'monthly'>('monthly');
   const [grantMsg, setGrantMsg] = useState('');
 
   useEffect(() => {
@@ -49,15 +59,21 @@ export const Admin: React.FC = () => {
     if (isSupabaseConfigured()) {
       supabase
         .from('site_settings')
-        .select('setting_value')
-        .eq('setting_key', 'subscription_plans_enabled')
-        .maybeSingle()
+        .select('setting_key, setting_value')
+        .in('setting_key', ['subscription_plans_enabled', 'subscription_plan_prices'])
         .then(({ data }) => {
-          if (data?.setting_value) {
-            const val = data.setting_value as Record<string, boolean>;
-            setPlanStatus(val);
-            localStorage.setItem('ew_plan_status', JSON.stringify(val));
-          }
+          data?.forEach(row => {
+            if (row.setting_key === 'subscription_plans_enabled' && row.setting_value) {
+              const val = row.setting_value as Record<string, boolean>;
+              setPlanStatus(val);
+              localStorage.setItem('ew_plan_status', JSON.stringify(val));
+            }
+            if (row.setting_key === 'subscription_plan_prices' && row.setting_value) {
+              const val = { ...DEFAULT_PLAN_PRICES, ...(row.setting_value as Record<string, number>) };
+              setPlanPrices(val);
+              localStorage.setItem('ew_plan_prices', JSON.stringify(val));
+            }
+          });
         });
     }
   }, [isAdmin]);
@@ -120,6 +136,27 @@ export const Admin: React.FC = () => {
     }
   };
 
+  const savePlanPrices = async () => {
+    const sanitized = {
+      daily: Math.max(0, Math.round(Number(planPrices.daily) || 0)),
+      weekly: Math.max(0, Math.round(Number(planPrices.weekly) || 0)),
+      monthly: Math.max(0, Math.round(Number(planPrices.monthly) || 0)),
+    };
+    setPlanPrices(sanitized);
+    localStorage.setItem('ew_plan_prices', JSON.stringify(sanitized));
+    if (isSupabaseConfigured()) {
+      const { error } = await supabase
+        .from('site_settings')
+        .upsert({ setting_key: 'subscription_plan_prices', setting_value: sanitized }, { onConflict: 'setting_key' });
+      if (error) {
+        setPriceSaveMsg(`⚠ Failed to save prices: ${error.message}`);
+        return;
+      }
+    }
+    setPriceSaveMsg('✓ Subscription fees updated!');
+    setTimeout(() => setPriceSaveMsg(''), 3000);
+  };
+
   const sendNotification = () => {
     if (!notifTitle.trim() || !notifMsg.trim()) {
       setNotifSent('Please fill in both title and message.');
@@ -143,8 +180,7 @@ export const Admin: React.FC = () => {
       return;
     }
     const targetId = grantUserId.trim();
-    const daysMap = { daily: 1, weekly: 7, monthly: 30 };
-    const priceMap = { daily: 1000, weekly: 7000, monthly: 30000 };
+    const daysMap = { free: 365 * 10, daily: 1, weekly: 7, monthly: 30 };
 
     if (isSupabaseConfigured()) {
       await supabase
@@ -156,7 +192,7 @@ export const Admin: React.FC = () => {
         user_id: targetId,
         plan: grantPlan,
         status: 'active',
-        amount: priceMap[grantPlan],
+        amount: 0,
         currency: 'UGX',
         starts_at: new Date().toISOString(),
         expires_at: new Date(Date.now() + daysMap[grantPlan] * 24 * 3600 * 1000).toISOString(),
@@ -511,12 +547,13 @@ export const Admin: React.FC = () => {
               <label className="text-xs text-gray-400 mb-1 block">Plan to Grant</label>
               <select
                 value={grantPlan}
-                onChange={e => setGrantPlan(e.target.value as 'daily' | 'weekly' | 'monthly')}
+                onChange={e => setGrantPlan(e.target.value as 'free' | 'daily' | 'weekly' | 'monthly')}
                 className="w-full bg-[#010318] text-white text-sm rounded p-3 border border-gray-700 focus:outline-none focus:border-green-500"
               >
-                <option value="daily">Daily VIP (UGX 1,000)</option>
-                <option value="weekly">Weekly VIP (UGX 7,000)</option>
-                <option value="monthly">Monthly VIP (UGX 30,000)</option>
+                <option value="free">Free Plan (Unlimited Free Access)</option>
+                <option value="daily">Daily VIP (UGX {planPrices.daily.toLocaleString()})</option>
+                <option value="weekly">Weekly VIP (UGX {planPrices.weekly.toLocaleString()})</option>
+                <option value="monthly">Monthly VIP (UGX {planPrices.monthly.toLocaleString()})</option>
               </select>
             </div>
 
@@ -543,27 +580,49 @@ export const Admin: React.FC = () => {
           <div className="bg-[#060817] p-6 rounded border border-gray-800 space-y-4">
             <h3 className="font-bold text-white flex items-center gap-2">
               <CreditCard className="w-4 h-4 text-amber-400" />
-              Enable / Disable Subscription Plans
+              Subscription Fees &amp; Plan Availability
             </h3>
-            <p className="text-xs text-gray-400">Toggle each plan on or off. Disabled plans won't be available to new subscribers.</p>
+            <p className="text-xs text-gray-400">Edit the fee (UGX) or toggle each plan on/off. Disabled plans won&apos;t be available to new subscribers.</p>
 
             {(['daily', 'weekly', 'monthly'] as const).map(plan => (
-              <div key={plan} className="flex items-center justify-between p-4 bg-[#010318] rounded border border-gray-800">
-                <div>
+              <div key={plan} className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 bg-[#010318] rounded border border-gray-800">
+                <div className="flex-1">
                   <p className="text-sm font-bold text-white capitalize">{plan} Plan</p>
-                  <p className="text-xs text-gray-400">
-                    UGX {plan === 'daily' ? '1,000' : plan === 'weekly' ? '7,000' : '30,000'} / {plan}
-                  </p>
+                  <div className="mt-2 flex items-center gap-2">
+                    <span className="text-xs text-gray-400">UGX</span>
+                    <input
+                      type="number"
+                      min={0}
+                      step={500}
+                      value={planPrices[plan]}
+                      onChange={e => setPlanPrices(prev => ({ ...prev, [plan]: Number(e.target.value) }))}
+                      className="w-32 bg-[#060817] text-white text-xs rounded px-2.5 py-1.5 border border-gray-700 focus:outline-none focus:border-green-500"
+                    />
+                    <span className="text-xs text-gray-500">/ {plan}</span>
+                  </div>
                 </div>
                 <button
                   onClick={() => togglePlan(plan)}
-                  className={`flex items-center gap-1 text-xs font-bold px-3 py-1.5 rounded transition-colors ${planStatus[plan] ? 'bg-green-600 text-white' : 'bg-gray-700 text-gray-400'}`}
+                  className={`flex items-center gap-1 text-xs font-bold px-3 py-1.5 rounded transition-colors self-start sm:self-center ${planStatus[plan] ? 'bg-green-600 text-white' : 'bg-gray-700 text-gray-400'}`}
                 >
                   {planStatus[plan] ? <ToggleRight className="w-4 h-4" /> : <ToggleLeft className="w-4 h-4" />}
                   {planStatus[plan] ? 'Enabled' : 'Disabled'}
                 </button>
               </div>
             ))}
+
+            {priceSaveMsg && (
+              <div className={`text-xs p-2 rounded font-semibold ${priceSaveMsg.startsWith('✓') ? 'bg-green-900/40 text-green-400' : 'bg-red-900/40 text-red-400'}`}>
+                {priceSaveMsg}
+              </div>
+            )}
+
+            <button
+              onClick={savePlanPrices}
+              className="px-5 py-2.5 bg-green-600 hover:bg-green-500 text-white font-bold text-xs rounded transition-colors"
+            >
+              Save Subscription Fees
+            </button>
           </div>
         </div>
       )}

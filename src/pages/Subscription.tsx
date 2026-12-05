@@ -79,6 +79,14 @@ export const Subscription: React.FC = () => {
       return { daily: true, weekly: true, monthly: true };
     }
   });
+  const [planPrices, setPlanPrices] = useState<Record<string, number>>(() => {
+    try {
+      const saved = localStorage.getItem('ew_plan_prices');
+      return saved ? JSON.parse(saved) : { daily: 1000, weekly: 7000, monthly: 30000 };
+    } catch {
+      return { daily: 1000, weekly: 7000, monthly: 30000 };
+    }
+  });
 
   useEffect(() => {
     if (user?.phone && !phoneNumber) setPhoneNumber(user.phone);
@@ -88,15 +96,21 @@ export const Subscription: React.FC = () => {
     if (isSupabaseConfigured()) {
       supabase
         .from('site_settings')
-        .select('setting_value')
-        .eq('setting_key', 'subscription_plans_enabled')
-        .maybeSingle()
+        .select('setting_key, setting_value')
+        .in('setting_key', ['subscription_plans_enabled', 'subscription_plan_prices'])
         .then(({ data }) => {
-          if (data?.setting_value) {
-            const val = data.setting_value as Record<string, boolean>;
-            setPlanEnabled(val);
-            localStorage.setItem('ew_plan_status', JSON.stringify(val));
-          }
+          data?.forEach(row => {
+            if (row.setting_key === 'subscription_plans_enabled' && row.setting_value) {
+              const val = row.setting_value as Record<string, boolean>;
+              setPlanEnabled(val);
+              localStorage.setItem('ew_plan_status', JSON.stringify(val));
+            }
+            if (row.setting_key === 'subscription_plan_prices' && row.setting_value) {
+              const val = row.setting_value as Record<string, number>;
+              setPlanPrices(val);
+              localStorage.setItem('ew_plan_prices', JSON.stringify(val));
+            }
+          });
         });
     }
   }, []);
@@ -120,10 +134,11 @@ export const Subscription: React.FC = () => {
 
     const cfg = PLAN_CONFIGS.find(p => p.key === plan);
     if (!cfg) return;
+    const effectivePrice = planPrices[plan] ?? cfg.price;
 
     setInitiating(plan);
     setVerifyMsg('');
-    setPayMsg(`Enter your MTN or Airtel Mobile Money number to pay UGX ${cfg.price.toLocaleString()} for ${cfg.name} via Marz Pay.`);
+    setPayMsg(`Enter your MTN or Airtel Mobile Money number to pay UGX ${effectivePrice.toLocaleString()} for ${cfg.name} via Marz Pay.`);
   };
 
   const handleSendMarzPrompt = async () => {
@@ -315,6 +330,7 @@ export const Subscription: React.FC = () => {
         {PLAN_CONFIGS.map(p => {
           const isCurrent = subscription?.plan === p.key && !isExpired;
           const isDisabledByAdmin = p.key !== 'free' && planEnabled[p.key] === false;
+          const effectivePrice = p.key === 'free' ? 0 : (planPrices[p.key] ?? p.price);
 
           return (
             <div
@@ -336,7 +352,7 @@ export const Subscription: React.FC = () => {
                   <h3 className="font-bold text-white text-base">{p.name}</h3>
                   <div className="mt-2">
                     <span className="text-2xl font-black text-white">
-                      {p.price === 0 ? 'Free' : `UGX ${p.price.toLocaleString()}`}
+                      {effectivePrice === 0 ? 'Free' : `UGX ${effectivePrice.toLocaleString()}`}
                     </span>
                     <span className="text-xs text-gray-400 ml-1">/{p.period}</span>
                   </div>

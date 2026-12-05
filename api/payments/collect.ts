@@ -29,20 +29,27 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
   const supabase = supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null;
 
-  // Check if plan is enabled in site_settings
+  // Check if plan is enabled and fetch custom prices from site_settings
+  let effectiveAmount = planCfg.amount;
   if (supabase) {
-    const { data: setting } = await supabase
+    const { data: settings } = await supabase
       .from('site_settings')
-      .select('setting_value')
-      .eq('setting_key', 'subscription_plans_enabled')
-      .maybeSingle();
+      .select('setting_key, setting_value')
+      .in('setting_key', ['subscription_plans_enabled', 'subscription_plan_prices']);
 
-    const enabledMap = (setting?.setting_value as Record<string, boolean>) || {};
+    const enabledRow = settings?.find(s => s.setting_key === 'subscription_plans_enabled');
+    const enabledMap = (enabledRow?.setting_value as Record<string, boolean>) || {};
     if (enabledMap[String(plan)] === false) {
       return res.status(403).json({
         success: false,
         message: `The ${planCfg.label} plan is currently disabled by the administrator.`,
       });
+    }
+
+    const pricesRow = settings?.find(s => s.setting_key === 'subscription_plan_prices');
+    const pricesMap = (pricesRow?.setting_value as Record<string, number>) || {};
+    if (typeof pricesMap[String(plan)] === 'number' && pricesMap[String(plan)] >= 0) {
+      effectiveAmount = Math.round(pricesMap[String(plan)]);
     }
   }
 
@@ -51,7 +58,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   try {
     const { reference, response } = await MarzPayClient.collectMoney({
-      amount: planCfg.amount,
+      amount: effectiveAmount,
       phoneNumber: String(phoneNumber),
       country: normalizedCountry,
       currency: normalizedCurrency,
@@ -68,8 +75,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         user_id: userId,
         provider: 'marzpay',
         provider_transaction_id: reference,
-        amount: planCfg.amount,
-        currency: 'UGX',
+        amount: effectiveAmount,
+        currency: normalizedCurrency,
         status: 'pending',
       });
     }

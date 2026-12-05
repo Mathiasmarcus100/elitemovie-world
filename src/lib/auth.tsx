@@ -240,7 +240,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           .from('profiles')
           .select('id')
           .eq('username', data.username)
-          .single();
+          .maybeSingle();
         if (existing) return { success: false, error: 'Username already taken.' };
 
         const { data: authData, error } = await supabase.auth.signUp({

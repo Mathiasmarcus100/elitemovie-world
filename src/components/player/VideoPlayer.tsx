@@ -113,14 +113,20 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   }, [streamUrl, initialProgressSeconds]);
 
   const togglePlay = () => {
-    if (!videoRef.current) return;
-    if (isPlaying) {
-      videoRef.current.pause();
+    const video = videoRef.current;
+    if (!video) return;
+    if (!video.paused) {
+      video.pause();
       setIsPlaying(false);
     } else {
-      videoRef.current.play()
+      setHasError(false);
+      video.play()
         .then(() => setIsPlaying(true))
-        .catch(() => setHasError(true));
+        .catch(err => {
+          if (err?.name !== 'AbortError' && err?.name !== 'NotAllowedError') {
+            setHasError(true);
+          }
+        });
     }
     resetHideTimer();
   };
@@ -269,8 +275,11 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         ref={videoRef}
         src={streamUrl}
         poster={poster}
+        autoPlay
         className="w-full h-full object-contain cursor-pointer"
         onClick={togglePlay}
+        onPlay={() => { setIsPlaying(true); setHasError(false); }}
+        onPause={() => setIsPlaying(false)}
         onError={() => setHasError(true)}
         playsInline
       />
@@ -293,17 +302,35 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
           <AlertCircle className="w-10 h-10 text-rose-500 mb-2" />
           <h4 className="text-base font-bold text-white">Playback Error</h4>
           <p className="text-xs text-neutral-400 mt-1 max-w-xs">
-            Could not load this stream. Try refreshing or contact support on WhatsApp: 0741793565
+            Could not load this stream. Try retrying or contact support on WhatsApp: 0741793565
           </p>
+          <button
+            type="button"
+            onClick={() => {
+              setHasError(false);
+              if (videoRef.current) {
+                videoRef.current.load();
+                videoRef.current.play().catch(() => {});
+              }
+            }}
+            className="mt-3 px-4 py-1.5 rounded bg-green-600 hover:bg-green-500 text-white text-xs font-bold"
+          >
+            Retry Playback
+          </button>
         </div>
       )}
 
-      {/* Centre Play/Pause indicator on click */}
-      {!hasError && (
-        <div
-          className="absolute inset-0 flex items-center justify-center pointer-events-none"
-        >
-          {/* Visual feedback on click — fades out */}
+      {/* Centre Play button when paused */}
+      {!hasError && !isPlaying && (
+        <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-10">
+          <button
+            type="button"
+            onClick={togglePlay}
+            className="pointer-events-auto w-14 h-14 rounded-full bg-green-600/90 hover:bg-green-500 text-white flex items-center justify-center shadow-2xl transition-transform hover:scale-105"
+            aria-label="Play video"
+          >
+            <Play className="w-7 h-7 fill-white ml-1" />
+          </button>
         </div>
       )}
 

@@ -13,6 +13,35 @@ const COUNTRY_CODES = [
   { code: '+27', label: '🇿🇦 South Africa (+27)' },
 ];
 
+interface FieldRowProps {
+  id: string;
+  label: string;
+  type?: string;
+  placeholder?: string;
+  value: string;
+  onChange: (v: string) => void;
+}
+
+const FieldRow: React.FC<FieldRowProps> = ({ id, label, type = 'text', placeholder, value, onChange }) => (
+  <div className="flex flex-col mt-4">
+    <label htmlFor={id} className="mb-1 text-sm font-medium flex items-center">
+      <span className="w-5 mr-2 h-0.5 bg-green-500 rounded-full" />
+      <span className="font-bold text-gray-600">{label}</span>
+      <span className="text-red-500 ml-1">*</span>
+    </label>
+    <input
+      type={type}
+      id={id}
+      required
+      value={value}
+      onChange={e => onChange(e.target.value)}
+      placeholder={placeholder}
+      autoComplete="off"
+      className="rounded-sm outline outline-1 outline-gray-400/40 bg-slate-100 text-black focus:outline-green-500 p-3 text-sm"
+    />
+  </div>
+);
+
 export const Register: React.FC = () => {
   const [form, setForm] = useState({
     username: '',
@@ -69,34 +98,11 @@ export const Register: React.FC = () => {
     }
   };
 
-  const FieldRow = ({ id, label, type = 'text', placeholder, value, onChange }: {
-    id: string; label: string; type?: string;
-    placeholder?: string; value: string; onChange: (v: string) => void;
-  }) => (
-    <div className="flex flex-col mt-4">
-      <label htmlFor={id} className="mb-1 text-sm font-medium flex items-center">
-        <span className="w-5 mr-2 h-0.5 bg-green-500 rounded-full" />
-        <span className="font-bold text-gray-600">{label}</span>
-        <span className="text-red-500 ml-1">*</span>
-      </label>
-      <input
-        type={type}
-        id={id}
-        required
-        value={value}
-        onChange={e => onChange(e.target.value)}
-        placeholder={placeholder}
-        autoComplete="off"
-        className="rounded-sm outline outline-1 outline-gray-400/40 bg-slate-100 text-black focus:outline-green-500 p-3 text-sm"
-      />
-    </div>
-  );
-
   return (
-    <main className="container mx-auto flex flex-col justify-center items-center p-4 py-8">
+    <main className="container mx-auto min-h-[calc(100vh-12rem)] flex flex-col justify-center items-center px-4 py-8">
       <form
         onSubmit={handleSubmit}
-        className="p-8 bg-slate-100 rounded-sm w-full lg:w-[36vw] mb-8 text-gray-800 shadow-2xl"
+        className="p-5 sm:p-8 bg-slate-100 rounded-lg w-full max-w-md mx-auto mb-8 text-gray-800 shadow-2xl"
       >
         <div className="text-center mb-6">
           <span className="text-2xl font-black text-gray-900">
@@ -136,11 +142,11 @@ export const Register: React.FC = () => {
             <span className="font-bold text-gray-600">Phone Number</span>
             <span className="text-red-500 ml-1">*</span>
           </label>
-          <div className="flex gap-2">
+          <div className="flex flex-col sm:flex-row gap-2">
             <select
               value={form.country_code}
               onChange={e => setField('country_code', e.target.value)}
-              className="rounded-sm outline outline-1 outline-gray-400/40 bg-slate-100 text-black focus:outline-green-500 p-3 text-xs w-44"
+              className="rounded-sm outline outline-1 outline-gray-400/40 bg-slate-100 text-black focus:outline-green-500 p-3 text-xs w-full sm:w-44"
             >
               {COUNTRY_CODES.map(c => (
                 <option key={c.code} value={c.code}>{c.label}</option>

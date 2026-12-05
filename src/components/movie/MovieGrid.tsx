@@ -10,7 +10,6 @@ interface MovieGridProps {
   emptyMessage?: string;
   myListIds?: Set<string>;
   onToggleMyList?: (movie: Movie) => void;
-  totalFetched?: number;
 }
 
 export const MovieGrid: React.FC<MovieGridProps> = ({
@@ -21,7 +20,6 @@ export const MovieGrid: React.FC<MovieGridProps> = ({
   emptyMessage = 'No movies available in this category.',
   myListIds = new Set(),
   onToggleMyList,
-  totalFetched,
 }) => {
   if (loading) {
     return (
@@ -38,7 +36,7 @@ export const MovieGrid: React.FC<MovieGridProps> = ({
 
   return (
     <section className="py-2">
-      {title && (
+          {title && (
         <div className="flex items-center justify-between mb-4 border-b border-gray-800/80 pb-2">
           <div className="flex items-center space-x-2">
             <span className="w-1.5 h-4 bg-green-500 rounded-full inline-block" />
@@ -47,11 +45,6 @@ export const MovieGrid: React.FC<MovieGridProps> = ({
               {subtitle && <p className="text-[11px] text-gray-500">{subtitle}</p>}
             </div>
           </div>
-          {totalFetched !== undefined && (
-            <span className="text-xs text-gray-400 hidden sm:inline-block">
-              {totalFetched.toLocaleString()} total in catalog
-            </span>
-          )}
         </div>
       )}
 

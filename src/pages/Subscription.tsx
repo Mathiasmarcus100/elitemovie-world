@@ -47,9 +47,7 @@ const PLAN_CONFIGS = [
   },
 ];
 
-const MARZ_WALLET_URL = 'https://wallet.wearemarz.com';
-
-const MARZ_MARKETS = [
+const PAYMENT_MARKETS = [
   { code: 'UG', label: 'Uganda (UG)' },
   { code: 'KE', label: 'Kenya (KE)' },
   { code: 'RW', label: 'Rwanda (RW)' },
@@ -224,7 +222,7 @@ export const Subscription: React.FC = () => {
 
     setInitiating(plan);
     setVerifyMsg('');
-    setPayMsg(`Enter your MTN or Airtel Mobile Money number to pay UGX ${effectivePrice.toLocaleString()} for ${cfg.name} via Marz Pay.`);
+    setPayMsg(`Enter your MTN or Airtel Mobile Money number to pay UGX ${effectivePrice.toLocaleString()} for ${cfg.name}.`);
   };
 
   const handleSendMarzPrompt = async () => {
@@ -247,10 +245,10 @@ export const Subscription: React.FC = () => {
         setMarzRef(data.reference);
         setVerifyMsg(`✓ Prompt sent! Reference: ${data.reference}. Approve on your phone, then click "Verify & Activate".`);
       } else {
-        setVerifyMsg(`⚠ ${data.message || 'Could not send prompt automatically. You can pay on wallet.wearemarz.com and paste your reference below.'}`);
+        setVerifyMsg(`⚠ ${data.message || 'Could not send prompt automatically. You can paste your transaction reference below.'}`);
       }
     } catch {
-      setVerifyMsg('⚠ Payment server offline in local preview. Pay on wallet.wearemarz.com or paste your reference below to test.');
+      setVerifyMsg('⚠ Payment server is temporarily unavailable. Please try again or paste your transaction reference below.');
     } finally {
       setSendingStk(false);
     }
@@ -259,7 +257,7 @@ export const Subscription: React.FC = () => {
   const handleVerifyPayment = async () => {
     if (!marzRef.trim() || !initiating || !user) return;
     setVerifying(true);
-    setVerifyMsg('Verifying transaction with Marz Pay...');
+    setVerifyMsg('Verifying transaction...');
 
     try {
       const res = await fetch('/api/payments/verify', {
@@ -303,13 +301,13 @@ export const Subscription: React.FC = () => {
       {/* Header */}
       <div className="text-center max-w-xl mx-auto space-y-3">
         <span className="px-3 py-1 rounded text-xs font-bold bg-green-500/20 text-green-400 border border-green-500/30">
-          UGX Currency • Marz Pay
+          UGX Currency • Mobile Money
         </span>
         <h1 className="text-2xl sm:text-4xl font-black text-white">
           EliteWatch VIP Subscription
         </h1>
         <p className="text-xs text-gray-400">
-          Pay with Marz Pay (MTN Mobile Money / Airtel Money) to stream full Ugandan translated movies.
+          Pay with MTN Mobile Money or Airtel Money to stream full Ugandan translated movies.
         </p>
 
         {subscription && !isExpired && (
@@ -331,10 +329,10 @@ export const Subscription: React.FC = () => {
         </div>
       )}
 
-      {/* Marz Pay checkout & verification form */}
+      {/* Mobile Money checkout & verification form */}
       {initiating && initiating !== 'free' && (
         <div className="max-w-md mx-auto p-5 bg-[#060817] border border-green-500/40 rounded space-y-4">
-          <h3 className="text-sm font-bold text-white">Marz Pay Mobile Money Checkout ({initiating.toUpperCase()})</h3>
+          <h3 className="text-sm font-bold text-white">Mobile Money Checkout ({initiating.toUpperCase()})</h3>
 
           <div className="space-y-2">
             <label className="text-[11px] font-bold text-gray-400 uppercase">Market / Country</label>
@@ -343,7 +341,7 @@ export const Subscription: React.FC = () => {
               onChange={e => setCountry(e.target.value)}
               className="w-full bg-[#010318] text-white text-sm rounded p-3 border border-gray-700 focus:outline-none focus:border-green-500"
             >
-              {MARZ_MARKETS.map(m => (
+              {PAYMENT_MARKETS.map(m => (
                 <option key={m.code} value={m.code}>
                   {m.label}
                 </option>
@@ -373,7 +371,7 @@ export const Subscription: React.FC = () => {
 
           <div className="space-y-2 pt-2 border-t border-gray-800">
             <p className="text-xs text-gray-400">
-              Or pay via <a href={MARZ_WALLET_URL} target="_blank" rel="noreferrer" className="text-green-400 underline">wallet.wearemarz.com</a> and paste your transaction reference below:
+              Already paid? Paste your transaction reference below:
             </p>
             <input
               type="text"
@@ -470,12 +468,12 @@ export const Subscription: React.FC = () => {
 
       {/* How to pay instructions */}
       <div className="max-w-2xl mx-auto p-5 bg-[#060817] border border-gray-800 rounded text-xs text-gray-300 space-y-3">
-        <h3 className="font-bold text-white text-sm">How to Pay with Marz Pay</h3>
+        <h3 className="font-bold text-white text-sm">How to Pay with Mobile Money</h3>
         <ol className="list-decimal list-inside space-y-2 leading-relaxed">
           <li>Click the plan you want above and enter your Mobile Money number.</li>
-          <li>Click <strong>Pay Now</strong> to receive a Mobile Money PIN prompt on your phone (or pay via <strong className="text-green-400">wallet.wearemarz.com</strong>).</li>
+          <li>Click <strong>Pay Now</strong> to receive a Mobile Money PIN prompt on your phone.</li>
           <li>Approve the payment using MTN Mobile Money or Airtel Money.</li>
-          <li>Click <strong>Verify & Activate</strong> to unlock VIP streaming immediately!</li>
+          <li>Your VIP plan activates automatically once confirmed (or click <strong>Verify &amp; Activate</strong>).</li>
         </ol>
         <div className="pt-2 border-t border-gray-800">
           <p>Need help? Contact us on WhatsApp: <a href="https://wa.me/+256741793565" target="_blank" rel="noreferrer" className="text-green-400 font-bold">0741793565</a></p>

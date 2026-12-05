@@ -644,8 +644,8 @@ export const Admin: React.FC = () => {
                 <a href="https://wa.me/+256741793565" className="text-green-400">0741793565</a>
               </div>
               <div className="flex justify-between py-2 border-b border-gray-800">
-                <span className="text-gray-400">Payment Provider</span>
-                <span className="text-white">Marz Pay (wallet.wearemarz.com)</span>
+                <span className="text-gray-400">Payment Method</span>
+                <span className="text-white">Mobile Money</span>
               </div>
               <div className="flex justify-between py-2 border-b border-gray-800">
                 <span className="text-gray-400">Currency</span>

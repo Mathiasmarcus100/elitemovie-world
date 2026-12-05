@@ -68,14 +68,14 @@ export const Search: React.FC = () => {
       {/* Results */}
       {hasSearched ? (
         <MovieGrid
-          title={`Results for "${query}" (${movies.length} matches)`}
+          title={`Results for "${query}"`}
           movies={movies}
           loading={loading}
           emptyMessage={`No movies found on EliteWatch matching "${query}". Try searching for another title or VJ name.`}
         />
       ) : (
         <div className="p-12 text-center bg-[#060817] rounded border border-gray-800 max-w-lg mx-auto text-xs text-gray-400">
-          Enter any title (e.g. Heist, Kampala, Prison Break) or Ugandan VJ to query the live API.
+          Enter any title (e.g. Heist, Kampala, Prison Break) or Ugandan VJ to search.
         </div>
       )}
     </div>

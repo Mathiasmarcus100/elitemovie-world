@@ -86,7 +86,7 @@ export const Footer: React.FC = () => {
               <p>📆 Monthly — UGX 30,000</p>
             </div>
             <p className="text-[11px] text-gray-500 leading-relaxed">
-              Pay via Marz Pay using MTN Mobile Money or Airtel Money.
+              Pay securely using MTN Mobile Money or Airtel Money.
             </p>
             <Link
               to="/subscription"

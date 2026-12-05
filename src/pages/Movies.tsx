@@ -78,7 +78,7 @@ export const Movies: React.FC = () => {
           <span className="w-1.5 h-5 bg-green-500 rounded-full inline-block" />
           <div>
             <h1 className="text-xl font-bold text-white tracking-wide">{title}</h1>
-            <p className="text-xs text-gray-400">{movies.length.toLocaleString()} titles • {movieApi.totalCount.toLocaleString()} total in catalog</p>
+            <p className="text-xs text-gray-400">Stream and download translated movies &amp; series</p>
           </div>
         </div>
 
@@ -131,7 +131,6 @@ export const Movies: React.FC = () => {
         movies={movies}
         loading={loading}
         emptyMessage="No movies found for the selected filters."
-        totalFetched={movieApi.totalCount}
       />
     </div>
   );

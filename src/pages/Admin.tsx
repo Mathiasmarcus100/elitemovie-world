@@ -90,7 +90,7 @@ export const Admin: React.FC = () => {
         const token = sessionData?.session?.access_token;
         if (token) {
           try {
-            const res = await fetch('/api/admin/users', {
+            const res = await fetch('/api/users', {
               headers: { Authorization: `Bearer ${token}` },
             });
             if (res.ok) {

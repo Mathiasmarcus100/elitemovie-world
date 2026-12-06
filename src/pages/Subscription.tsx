@@ -240,15 +240,23 @@ export const Subscription: React.FC = () => {
           country,
         }),
       });
-      const data = await res.json();
+      const rawText = await res.text();
+      let data: { success?: boolean; reference?: string; message?: string } = {};
+      try {
+        data = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        setVerifyMsg(`⚠ Payment gateway returned an unexpected response (HTTP ${res.status}). Please try again.`);
+        return;
+      }
+
       if (res.ok && data.success && data.reference) {
         setMarzRef(data.reference);
-        setVerifyMsg(`✓ Prompt sent! Reference: ${data.reference}. Approve on your phone, then click "Verify & Activate".`);
+        setVerifyMsg(`✓ Prompt sent! Reference: ${data.reference}. Approve the PIN prompt on your phone to activate.`);
       } else {
-        setVerifyMsg(`⚠ ${data.message || 'Could not send prompt automatically. You can paste your transaction reference below.'}`);
+        setVerifyMsg(`⚠ ${data.message || `Could not send payment prompt (HTTP ${res.status}).`}`);
       }
     } catch {
-      setVerifyMsg('⚠ Payment server is temporarily unavailable. Please try again or paste your transaction reference below.');
+      setVerifyMsg('⚠ Network error reaching payment server. Please check your connection and try again.');
     } finally {
       setSendingStk(false);
     }
@@ -269,31 +277,32 @@ export const Subscription: React.FC = () => {
           plan: initiating,
         }),
       });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.verified) {
-          await updateSubscription(initiating as SubscriptionPlan);
-          setVerifyMsg(`✓ Subscription activated! Your ${initiating} plan is now active.`);
-          setMarzRef('');
-          setInitiating(null);
-          setVerifying(false);
-          return;
-        }
-        setVerifyMsg(`⏳ Status: ${data.status || 'pending'}. Please approve the Mobile Money prompt and try again.`);
+      const rawText = await res.text();
+      let data: { verified?: boolean; status?: string; message?: string } = {};
+      try {
+        data = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        setVerifyMsg(`⚠ Verification server returned an unexpected response (HTTP ${res.status}).`);
         setVerifying(false);
         return;
       }
-    } catch {
-      /* fallback when API route is not running locally */
-    }
 
-    // Local preview fallback when /api is unavailable
-    await new Promise(r => setTimeout(r, 800));
-    await updateSubscription(initiating as SubscriptionPlan);
-    setVerifyMsg(`✓ Subscription activated! Your ${initiating} plan is now active.`);
-    setMarzRef('');
-    setInitiating(null);
-    setVerifying(false);
+      if (res.ok && data.verified) {
+        await updateSubscription(initiating as SubscriptionPlan);
+        setVerifyMsg(`✓ Subscription activated! Your ${initiating} plan is now active.`);
+        setMarzRef('');
+        setInitiating(null);
+        setVerifying(false);
+        return;
+      }
+      setVerifyMsg(
+        `⏳ ${data.message || `Status: ${data.status || 'pending'}. Please approve the Mobile Money prompt and try again.`}`
+      );
+    } catch {
+      setVerifyMsg('⚠ Could not reach verification server. Please check your connection and try again.');
+    } finally {
+      setVerifying(false);
+    }
   };
 
   return (

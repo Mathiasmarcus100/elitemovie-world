@@ -43,13 +43,18 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const now = new Date();
     const { data: existingPayment } = await supabase
       .from('payments')
-      .select('user_id, amount')
+      .select('user_id, amount, status')
       .eq('provider_transaction_id', reference)
       .maybeSingle();
+
+    if (existingPayment?.status === 'verified') {
+      return res.status(200).json({ success: true, status: 'verified', message: 'Already processed' });
+    }
 
     const userId = metadata.user_id || existingPayment?.user_id;
     const plan = metadata.plan || (existingPayment?.amount === 30000 ? 'monthly' : existingPayment?.amount === 7000 ? 'weekly' : 'daily');
     const planInfo = PLAN_DAYS[plan] || PLAN_DAYS.daily;
+    const effectiveAmount = existingPayment?.amount ?? planInfo.amount;
 
     await supabase
       .from('payments')
@@ -62,7 +67,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         user_id: userId,
         plan,
         status: 'active',
-        amount: planInfo.amount,
+        amount: effectiveAmount,
         currency: 'UGX',
         starts_at: now.toISOString(),
         expires_at: expiresAt.toISOString(),

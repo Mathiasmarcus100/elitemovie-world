@@ -1,10 +1,15 @@
 import crypto from 'crypto';
 
-const MARZPAY_API_URL = process.env.MARZPAY_API_URL || 'https://wallet.wearemarz.com/api/v1';
-const MARZPAY_API_KEY = process.env.MARZPAY_API_KEY || '';
-const MARZPAY_API_SECRET = process.env.MARZPAY_API_SECRET || '';
-const MARZPAY_BASIC_AUTH = process.env.MARZPAY_BASIC_AUTH || '';
-const MARZPAY_WEBHOOK_SECRET = process.env.MARZPAY_WEBHOOK_SECRET || MARZPAY_API_SECRET || '';
+const DEFAULT_MARZPAY_API_URL = 'https://wallet.wearemarz.com/api/v1';
+
+function getMarzPayConfig() {
+  const apiUrl = (process.env.MARZPAY_API_URL || DEFAULT_MARZPAY_API_URL).replace(/\/+$/, '');
+  const apiKey = process.env.MARZPAY_API_KEY || '';
+  const apiSecret = process.env.MARZPAY_API_SECRET || '';
+  const basicAuth = process.env.MARZPAY_BASIC_AUTH || '';
+  const webhookSecret = process.env.MARZPAY_WEBHOOK_SECRET || apiSecret || '';
+  return { apiUrl, apiKey, apiSecret, basicAuth, webhookSecret };
+}
 
 export interface MarzPayCollectResponse {
   status: string;
@@ -35,18 +40,20 @@ const COUNTRY_CALLING_CODES: Record<string, string> = {
 
 export class MarzPayClient {
   static getAuthHeader(): string {
-    if (MARZPAY_BASIC_AUTH) {
-      return `Basic ${MARZPAY_BASIC_AUTH}`;
+    const { apiKey, apiSecret, basicAuth } = getMarzPayConfig();
+    if (basicAuth) {
+      return `Basic ${basicAuth}`;
     }
-    if (MARZPAY_API_KEY && MARZPAY_API_SECRET) {
-      const token = Buffer.from(`${MARZPAY_API_KEY}:${MARZPAY_API_SECRET}`).toString('base64');
+    if (apiKey && apiSecret) {
+      const token = Buffer.from(`${apiKey}:${apiSecret}`).toString('base64');
       return `Basic ${token}`;
     }
-    return `Bearer ${MARZPAY_API_KEY}`;
+    return `Bearer ${apiKey}`;
   }
 
   static isConfigured(): boolean {
-    return Boolean(MARZPAY_BASIC_AUTH || (MARZPAY_API_KEY && MARZPAY_API_SECRET) || MARZPAY_API_KEY);
+    const { apiKey, apiSecret, basicAuth } = getMarzPayConfig();
+    return Boolean(basicAuth || (apiKey && apiSecret) || apiKey);
   }
 
   static formatPhoneNumber(phoneNumber: string, country = 'UG'): string {
@@ -97,7 +104,8 @@ export class MarzPayClient {
       payload.metadata = params.metadata;
     }
 
-    const endpoint = `${MARZPAY_API_URL.replace(/\/+$/, '')}/collect-money`;
+    const { apiUrl } = getMarzPayConfig();
+    const endpoint = `${apiUrl}/collect-money`;
     const res = await fetch(endpoint, {
       method: 'POST',
       headers: {
@@ -106,10 +114,11 @@ export class MarzPayClient {
         Accept: 'application/json',
       },
       body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(15000),
     });
 
     const rawText = await res.text();
-    let data: MarzPayCollectResponse & { errors?: Record<string, string[]> };
+    let data: MarzPayCollectResponse & { errors?: Record<string, string[]>; error_code?: string };
     try {
       data = rawText ? JSON.parse(rawText) : { status: 'error' };
     } catch {
@@ -117,6 +126,11 @@ export class MarzPayClient {
     }
 
     if (!res.ok) {
+      if (data.error_code === 'IP_WHITELIST_REQUIRED') {
+        throw new Error(
+          'MarzPay blocked this server IP (IP_WHITELIST_REQUIRED). Add the server IP or disable IP whitelist in MarzPay Dashboard > IP Whitelist.'
+        );
+      }
       const validationMsg = data.errors ? Object.values(data.errors).flat().join(' ') : '';
       throw new Error(validationMsg || data.message || `Payment gateway error (${res.status})`);
     }
@@ -129,13 +143,15 @@ export class MarzPayClient {
       throw new Error('MarzPay credentials are not configured.');
     }
 
-    const endpoint = `${MARZPAY_API_URL.replace(/\/+$/, '')}/collect-money/${encodeURIComponent(reference)}`;
+    const { apiUrl } = getMarzPayConfig();
+    const endpoint = `${apiUrl}/collect-money/${encodeURIComponent(reference)}`;
     const res = await fetch(endpoint, {
       method: 'GET',
       headers: {
         Authorization: this.getAuthHeader(),
         Accept: 'application/json',
       },
+      signal: AbortSignal.timeout(15000),
     });
 
     const rawText = await res.text();
@@ -154,7 +170,7 @@ export class MarzPayClient {
   static verifyWebhook(
     signatureHeader: string | null | undefined,
     rawBody: string,
-    secret = MARZPAY_WEBHOOK_SECRET
+    secret = getMarzPayConfig().webhookSecret
   ): boolean {
     if (!secret) return true;
     if (!signatureHeader) return false;

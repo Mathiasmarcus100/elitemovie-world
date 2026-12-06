@@ -169,11 +169,54 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const { data, error } = await supabase.auth.signInWithPassword({ email, password: pass });
         if (error) return { success: false, error: error.message };
         if (data.user) {
-          const { data: profile } = await supabase
+          let { data: profile } = await supabase
             .from('profiles')
             .select('*')
             .eq('id', data.user.id)
-            .single();
+            .maybeSingle();
+
+          if (!profile) {
+            const meta = (data.user.user_metadata || {}) as Record<string, unknown>;
+            const fallbackUsername = String(meta.username || email.split('@')[0]);
+            const fallbackFullName = String(meta.full_name || fallbackUsername);
+            const { data: createdProfile, error: upsertErr } = await supabase
+              .from('profiles')
+              .upsert({
+                id: data.user.id,
+                username: fallbackUsername,
+                full_name: fallbackFullName,
+                email: data.user.email,
+                phone: meta.phone ? String(meta.phone) : null,
+                country_code: meta.country_code ? String(meta.country_code) : '+256',
+                role: 'user',
+                free_access: false,
+              })
+              .select('*')
+              .maybeSingle();
+
+            if (!upsertErr && createdProfile) {
+              profile = createdProfile;
+            } else {
+              try {
+                const syncRes = await fetch('/api/auth/sync-profile', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    userId: data.user.id,
+                    username: fallbackUsername,
+                    full_name: fallbackFullName,
+                    email: data.user.email,
+                    phone: meta.phone ? String(meta.phone) : undefined,
+                    country_code: meta.country_code ? String(meta.country_code) : '+256',
+                  }),
+                });
+                if (syncRes.ok) {
+                  const synced = await syncRes.json();
+                  if (synced.profile) profile = synced.profile;
+                }
+              } catch { /* ignore */ }
+            }
+          }
 
           const userProfile: UserProfile = {
             id: data.user.id,
@@ -246,11 +289,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const { data: authData, error } = await supabase.auth.signUp({
           email: data.email,
           password: data.password,
-          options: { data: { username: data.username, full_name: data.full_name } }
+          options: {
+            data: {
+              username: data.username,
+              full_name: data.full_name,
+              phone: data.phone,
+              country_code: data.country_code,
+            },
+          },
         });
         if (error) return { success: false, error: error.message };
-        if (authData.user) {
-          await supabase.from('profiles').upsert({
+        if (!authData.user) {
+          return { success: false, error: 'Registration failed: no user returned by authentication server.' };
+        }
+
+        let profileSynced = false;
+        if (authData.session) {
+          const { error: upsertError } = await supabase.from('profiles').upsert({
             id: authData.user.id,
             username: data.username,
             full_name: data.full_name,
@@ -260,20 +315,42 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             role: 'user',
             free_access: false,
           });
-
-          const userProfile: UserProfile = {
-            id: authData.user.id,
-            username: data.username,
-            full_name: data.full_name,
-            email: data.email,
-            phone: data.phone,
-            country_code: data.country_code,
-            role: 'user',
-            free_access: false,
-          };
-          setUser(userProfile);
-          return { success: true };
+          profileSynced = !upsertError;
         }
+
+        if (!profileSynced) {
+          try {
+            const syncRes = await fetch('/api/auth/sync-profile', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                userId: authData.user.id,
+                username: data.username,
+                full_name: data.full_name,
+                email: data.email,
+                phone: data.phone,
+                country_code: data.country_code,
+              }),
+            });
+            profileSynced = syncRes.ok;
+          } catch {
+            /* ignore network error if offline */
+          }
+        }
+
+        const userProfile: UserProfile = {
+          id: authData.user.id,
+          username: data.username,
+          full_name: data.full_name,
+          email: data.email,
+          phone: data.phone,
+          country_code: data.country_code,
+          role: 'user',
+          free_access: false,
+        };
+        registerLocalUser(userProfile);
+        setUser(userProfile);
+        return { success: true };
       }
 
       // Mock mode

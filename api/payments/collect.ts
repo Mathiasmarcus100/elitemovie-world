@@ -71,14 +71,20 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     });
 
     if (supabase) {
-      await supabase.from('payments').insert({
-        user_id: userId,
-        provider: 'marzpay',
-        provider_transaction_id: reference,
-        amount: effectiveAmount,
-        currency: normalizedCurrency,
-        status: 'pending',
-      });
+      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(userId));
+      if (isUuid) {
+        const { error: insertErr } = await supabase.from('payments').insert({
+          user_id: userId,
+          provider: 'marzpay',
+          provider_transaction_id: reference,
+          amount: effectiveAmount,
+          currency: normalizedCurrency,
+          status: 'pending',
+        });
+        if (insertErr) {
+          console.error('[payments/collect] Failed to record pending payment:', insertErr.message);
+        }
+      }
     }
 
     return res.status(200).json({
@@ -89,6 +95,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Failed to initiate payment';
-    return res.status(500).json({ success: false, message });
+    return res.status(502).json({ success: false, message });
   }
 }

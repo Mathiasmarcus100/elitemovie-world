@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../lib/auth';
 import { movieApi } from '../lib/movie-api';
-import { UserProfile } from '../lib/movie-api-types';
+import { UserProfile, PaymentRecord } from '../lib/movie-api-types';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import {
   ShieldCheck, Database, Activity, RefreshCw, Users, CreditCard,
@@ -46,9 +46,11 @@ export const Admin: React.FC = () => {
   const [planPrices, setPlanPrices] = useState<Record<'daily' | 'weekly' | 'monthly', number>>(getStoredPlanPrices);
   const [priceSaveMsg, setPriceSaveMsg] = useState('');
 
-  // Users
+  // Users & Payments
   const [usersList, setUsersList] = useState<UserProfile[]>([]);
+  const [paymentsList, setPaymentsList] = useState<PaymentRecord[]>([]);
   const [loadingUsers, setLoadingUsers] = useState(false);
+  const [usersError, setUsersError] = useState('');
   const [grantUserId, setGrantUserId] = useState('');
   const [grantPlan, setGrantPlan] = useState<'free' | 'daily' | 'weekly' | 'monthly'>('monthly');
   const [grantMsg, setGrantMsg] = useState('');
@@ -80,11 +82,40 @@ export const Admin: React.FC = () => {
 
   const loadUsers = async () => {
     setLoadingUsers(true);
+    setUsersError('');
     try {
       const localUsers: UserProfile[] = JSON.parse(localStorage.getItem('ew_users_registry') || '[]');
       if (isSupabaseConfigured()) {
-        const { data } = await supabase.from('profiles').select('*').order('created_at', { ascending: false }).limit(200);
-        if (data && data.length > 0) {
+        const { data: sessionData } = await supabase.auth.getSession();
+        const token = sessionData?.session?.access_token;
+        if (token) {
+          try {
+            const res = await fetch('/api/admin/users', {
+              headers: { Authorization: `Bearer ${token}` },
+            });
+            if (res.ok) {
+              const payload = await res.json();
+              if (payload.success && Array.isArray(payload.users)) {
+                setUsersList(payload.users as UserProfile[]);
+                if (Array.isArray(payload.payments)) {
+                  setPaymentsList(payload.payments as PaymentRecord[]);
+                }
+                return;
+              }
+            }
+          } catch {
+            /* fall back to direct Supabase query */
+          }
+        }
+
+        const { data, error } = await supabase
+          .from('profiles')
+          .select('*')
+          .order('created_at', { ascending: false })
+          .limit(200);
+        if (error) {
+          setUsersError(error.message);
+        } else if (data) {
           setUsersList(data as UserProfile[]);
           return;
         }
@@ -463,6 +494,12 @@ export const Admin: React.FC = () => {
               </button>
             </div>
 
+            {usersError && (
+              <div className="text-xs p-2.5 rounded bg-red-900/40 text-red-300 border border-red-500/30">
+                ⚠ Could not load users from database: {usersError}
+              </div>
+            )}
+
             {usersList.length === 0 ? (
               <p className="text-xs text-gray-500 py-4">No users found yet. Registered users will appear here.</p>
             ) : (
@@ -474,7 +511,7 @@ export const Admin: React.FC = () => {
                       <th className="py-2 pr-3">Email</th>
                       <th className="py-2 pr-3">Phone</th>
                       <th className="py-2 pr-3">Role</th>
-                      <th className="py-2 pr-3">Access</th>
+                      <th className="py-2 pr-3">Plan / Access</th>
                       <th className="py-2 text-right">Actions</th>
                     </tr>
                   </thead>
@@ -494,8 +531,12 @@ export const Admin: React.FC = () => {
                         <td className="py-2.5 pr-3">
                           {u.free_access ? (
                             <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-500/20 text-amber-300">Free VIP</span>
+                          ) : u.active_plan && u.active_plan !== 'free' ? (
+                            <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-green-500/20 text-green-300 uppercase">
+                              {u.active_plan}
+                            </span>
                           ) : (
-                            <span className="text-gray-500">Standard</span>
+                            <span className="text-gray-500">Free</span>
                           )}
                         </td>
                         <td className="py-2.5 text-right space-x-1.5 whitespace-nowrap">
@@ -570,6 +611,47 @@ export const Admin: React.FC = () => {
               Grant Free Access
             </button>
           </div>
+
+          {paymentsList.length > 0 && (
+            <div className="bg-[#060817] p-6 rounded border border-gray-800 space-y-4">
+              <h3 className="font-bold text-white flex items-center gap-2">
+                <CreditCard className="w-4 h-4 text-green-400" />
+                Recent Payments ({paymentsList.length})
+              </h3>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead>
+                    <tr className="border-b border-gray-800 text-gray-400 uppercase text-[10px]">
+                      <th className="py-2 pr-3">Reference</th>
+                      <th className="py-2 pr-3">User ID</th>
+                      <th className="py-2 pr-3">Amount</th>
+                      <th className="py-2 pr-3">Status</th>
+                      <th className="py-2 pr-3">Date</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-800/60">
+                    {paymentsList.slice(0, 50).map(p => (
+                      <tr key={p.id} className="hover:bg-white/5">
+                        <td className="py-2 pr-3 font-mono text-[11px] text-gray-200">{p.provider_transaction_id}</td>
+                        <td className="py-2 pr-3 font-mono text-[11px] text-gray-400">{p.user_id}</td>
+                        <td className="py-2 pr-3 text-white font-semibold">{p.currency} {Number(p.amount).toLocaleString()}</td>
+                        <td className="py-2 pr-3">
+                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                            p.status === 'verified' ? 'bg-green-500/20 text-green-300' :
+                            p.status === 'failed' ? 'bg-red-500/20 text-red-300' :
+                            'bg-yellow-500/20 text-yellow-300'
+                          }`}>
+                            {p.status}
+                          </span>
+                        </td>
+                        <td className="py-2 pr-3 text-gray-400">{new Date(p.created_at).toLocaleString()}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

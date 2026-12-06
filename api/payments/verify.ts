@@ -26,6 +26,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const supabase = supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null;
 
   try {
+    let existingPayment: { status?: string; user_id?: string; amount?: number } | null = null;
     // Check if already verified in Supabase
     if (supabase) {
       const { data: existing } = await supabase
@@ -34,6 +35,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         .eq('provider_transaction_id', reference)
         .maybeSingle();
 
+      existingPayment = existing;
       if (existing?.status === 'verified') {
         return res.status(200).json({
           success: true,
@@ -48,6 +50,22 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const nestedTx = (tx.data?.transaction as Record<string, unknown> | undefined) || undefined;
     const txStatus = String(nestedTx?.status || tx.data?.status || tx.status || '').toLowerCase();
     const isSuccess = ['completed', 'successful', 'success', 'paid', 'verified'].includes(txStatus);
+    const isFailed = ['failed', 'cancelled', 'canceled', 'expired', 'rejected'].includes(txStatus);
+
+    if (isFailed) {
+      if (supabase && existingPayment) {
+        await supabase
+          .from('payments')
+          .update({ status: 'failed' })
+          .eq('provider_transaction_id', reference);
+      }
+      return res.status(200).json({
+        success: true,
+        verified: false,
+        status: txStatus,
+        message: `Transaction ${txStatus}. Please try again.`,
+      });
+    }
 
     if (!isSuccess) {
       return res.status(200).json({
@@ -59,7 +77,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
 
     const planInfo = PLAN_DAYS[plan] || PLAN_DAYS.daily;
-    if (supabase && userId) {
+    const effectiveUserId = userId || existingPayment?.user_id || '';
+    const effectiveAmount = existingPayment?.amount ?? planInfo.amount;
+
+    if (supabase && effectiveUserId) {
       const now = new Date();
       const expiresAt = new Date(now.getTime() + planInfo.days * 24 * 60 * 60 * 1000);
 
@@ -67,10 +88,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         .from('payments')
         .upsert(
           {
-            user_id: userId,
+            user_id: effectiveUserId,
             provider: 'marzpay',
             provider_transaction_id: reference,
-            amount: planInfo.amount,
+            amount: effectiveAmount,
             currency: 'UGX',
             status: 'verified',
             verified_at: now.toISOString(),
@@ -79,10 +100,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         );
 
       await supabase.from('subscriptions').insert({
-        user_id: userId,
+        user_id: effectiveUserId,
         plan,
         status: 'active',
-        amount: planInfo.amount,
+        amount: effectiveAmount,
         currency: 'UGX',
         starts_at: now.toISOString(),
         expires_at: expiresAt.toISOString(),

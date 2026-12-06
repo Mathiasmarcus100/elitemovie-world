@@ -41,6 +41,8 @@ export interface UserProfile {
   created_at?: string;
   free_access?: boolean;
   free_access_granted_at?: string;
+  active_plan?: string;
+  subscription_expires_at?: string | null;
 }
 
 export interface WatchHistoryItem {

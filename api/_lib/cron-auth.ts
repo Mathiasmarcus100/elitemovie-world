@@ -1,15 +1,11 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
+import { timingSafeEqual } from 'crypto';
 
 /**
- * Fail-closed cron authorization.
- * - Vercel Cron invokes carry `x-vercel-cron: 1` and are trusted.
- * - External schedulers (cron-job.org) must send `Authorization: Bearer <CRON_SECRET>`.
- * - If CRON_SECRET is not configured, external calls are rejected (no silent open endpoint).
+ * Fail-closed cron authorization for external schedulers (e.g. cron-job.org).
+ * Requires `Authorization: Bearer <CRON_SECRET>` or `x-cron-secret: <CRON_SECRET>`.
  */
 export function requireCronAuth(req: VercelRequest, res: VercelResponse): boolean {
-  const isVercelCron = Boolean(req.headers['x-vercel-cron']);
-  if (isVercelCron) return true;
-
   const cronSecret = process.env.CRON_SECRET;
   if (!cronSecret) {
     res.status(500).json({ success: false, message: 'CRON_SECRET is not configured.' });
@@ -17,7 +13,17 @@ export function requireCronAuth(req: VercelRequest, res: VercelResponse): boolea
   }
 
   const authHeader = String(req.headers['authorization'] || '');
-  if (authHeader !== `Bearer ${cronSecret}`) {
+  const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : '';
+  const headerToken = String(req.headers['x-cron-secret'] || '');
+  const provided = bearerToken || headerToken;
+
+  const expectedBuf = Buffer.from(cronSecret, 'utf8');
+  const providedBuf = Buffer.from(provided, 'utf8');
+  const valid =
+    providedBuf.length === expectedBuf.length &&
+    timingSafeEqual(providedBuf, expectedBuf);
+
+  if (!valid) {
     res.status(401).json({ success: false, message: 'Unauthorized cron task execution' });
     return false;
   }

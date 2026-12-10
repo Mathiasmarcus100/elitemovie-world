@@ -1,12 +1,5 @@
 {
   "version": 2,
-  "crons": [
-    { "path": "/api/cron/sync-movies", "schedule": "0 3 * * *" },
-    { "path": "/api/cron/check-api", "schedule": "*/15 * * * *" },
-    { "path": "/api/cron/expire-subscriptions", "schedule": "0 0 * * *" },
-    { "path": "/api/cron/approve-payments", "schedule": "*/10 * * * *" },
-    { "path": "/api/cron/approve-comments", "schedule": "*/30 * * * *" }
-  ],
   "rewrites": [
     { "source": "/api/(.*)", "destination": "/api/$1" },
     { "source": "/(.*)", "destination": "/index.html" }

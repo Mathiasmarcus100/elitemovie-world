@@ -14,6 +14,7 @@ import { Subscription } from './pages/Subscription';
 import { Profile } from './pages/Profile';
 import { Login } from './pages/Login';
 import { Register } from './pages/Register';
+import { ResetPassword } from './pages/ResetPassword';
 import { Admin } from './pages/Admin';
 import { AdminMovieGate } from './components/auth/AdminMovieGate';
 
@@ -37,6 +38,7 @@ export function App() {
               <Route path="/profile" element={<Profile />} />
               <Route path="/login" element={<Login />} />
               <Route path="/register" element={<Register />} />
+              <Route path="/reset-password" element={<ResetPassword />} />
               <Route path="/admin" element={<Admin />} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>

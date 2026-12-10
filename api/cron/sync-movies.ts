@@ -1,5 +1,6 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { createClient } from '@supabase/supabase-js';
+import { requireCronAuth } from '../_lib/cron-auth';
 
 interface RawUpstreamItem {
   id?: number | string;
@@ -60,13 +61,7 @@ function inferYear(item: RawUpstreamItem): number {
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
-  const authHeader = req.headers['authorization'];
-  const isVercelCron = Boolean(req.headers['x-vercel-cron']);
-  const cronSecret = process.env.CRON_SECRET;
-
-  if (cronSecret && !isVercelCron && authHeader !== `Bearer ${cronSecret}`) {
-    return res.status(401).json({ success: false, message: 'Unauthorized cron task execution' });
-  }
+  if (!requireCronAuth(req, res)) return;
 
   const startedAt = new Date().toISOString();
   const baseUrl = (process.env.MOVIE_API_BASE_URL || 'https://movie-api.shacks.tech').replace(/\/+$/, '');

@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../lib/auth';
-import { SubscriptionPlan } from '../lib/movie-api-types';
+import { Subscription as SubscriptionType, SubscriptionPlan } from '../lib/movie-api-types';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 
 const PLAN_CONFIGS = [
@@ -60,7 +60,7 @@ const PAYMENT_MARKETS = [
 ];
 
 export const Subscription: React.FC = () => {
-  const { subscription, updateSubscription, user } = useAuth();
+  const { subscription, setSubscription, user } = useAuth();
   const [initiating, setInitiating] = useState<string | null>(null);
   const [country, setCountry] = useState('UG');
   const [phoneNumber, setPhoneNumber] = useState(user?.phone || '');
@@ -122,7 +122,20 @@ export const Subscription: React.FC = () => {
     const activatePlan = async (source: string) => {
       if (!active) return;
       active = false;
-      await updateSubscription(currentPlan);
+      // Server already activated the subscription (verify/webhook insert the
+      // DB row). Just refresh local state from Supabase instead of inserting
+      // a duplicate client-side row.
+      if (isSupabaseConfigured()) {
+        const { data: sub } = await supabase
+          .from('subscriptions')
+          .select('*')
+          .eq('user_id', user.id)
+          .eq('status', 'active')
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        if (sub) setSubscription(sub as unknown as SubscriptionType);
+      }
       setVerifyMsg(`✓ Payment verified (${source})! Your ${currentPlan} plan is now active.`);
       setMarzRef('');
       setInitiating(null);
@@ -197,7 +210,7 @@ export const Subscription: React.FC = () => {
       clearInterval(interval);
       if (channel) supabase.removeChannel(channel);
     };
-  }, [marzRef, initiating, user, updateSubscription]);
+  }, [marzRef, initiating, user]);
 
   const isExpired = !subscription || subscription.status !== 'active' || new Date(subscription.expires_at) < new Date();
 
@@ -207,7 +220,18 @@ export const Subscription: React.FC = () => {
       return;
     }
     if (plan === 'free') {
-      await updateSubscription('free');
+      // Free plan: no payment, safe to set locally (server ignores non-free self-grants).
+      setSubscription({
+        id: 'sub-free',
+        user_id: user.id,
+        plan: 'free',
+        status: 'active',
+        amount: 0,
+        currency: 'UGX',
+        starts_at: new Date().toISOString(),
+        expires_at: new Date(Date.now() + 365 * 10 * 24 * 3600 * 1000).toISOString(),
+        created_at: new Date().toISOString(),
+      });
       setPayMsg('✓ You are now on the Free plan.');
       return;
     }
@@ -230,9 +254,18 @@ export const Subscription: React.FC = () => {
     setSendingStk(true);
     setVerifyMsg('');
     try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const token = sessionData?.session?.access_token;
+      if (!token) {
+        setVerifyMsg('⚠ Your session has expired. Please log in again to pay.');
+        return;
+      }
       const res = await fetch('/api/payments/collect', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
         body: JSON.stringify({
           userId: user.id,
           plan: initiating,
@@ -288,7 +321,17 @@ export const Subscription: React.FC = () => {
       }
 
       if (res.ok && data.verified) {
-        await updateSubscription(initiating as SubscriptionPlan);
+        if (isSupabaseConfigured()) {
+          const { data: sub } = await supabase
+            .from('subscriptions')
+            .select('*')
+            .eq('user_id', user.id)
+            .eq('status', 'active')
+            .order('created_at', { ascending: false })
+            .limit(1)
+            .maybeSingle();
+          if (sub) setSubscription(sub as unknown as SubscriptionType);
+        }
         setVerifyMsg(`✓ Subscription activated! Your ${initiating} plan is now active.`);
         setMarzRef('');
         setInitiating(null);

@@ -17,14 +17,34 @@ function getYear(movie: Movie): string {
   return '';
 }
 
-function handleDownload(movie: Movie) {
+async function handleDownload(movie: Movie) {
   const streamUrl = movie.stream_url;
   if (!streamUrl) {
     alert('No download link available for this movie yet.');
     return;
   }
 
-  // Store download history
+  // Go through the authenticated allowlisted proxy and only record history
+  // after the file is confirmed reachable.
+  const safeName = `${movie.title.replace(/[^a-z0-9]/gi, '_')}_EliteWatch.mp4`;
+  const href = `/api/download?url=${encodeURIComponent(streamUrl)}&filename=${encodeURIComponent(safeName)}`;
+  try {
+    const res = await fetch(href);
+    if (!res.ok) throw new Error('download failed');
+    const blob = await res.blob();
+    const objectUrl = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = objectUrl;
+    a.download = safeName;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 10000);
+  } catch {
+    alert('Download failed — the file could not be fetched. Please try again.');
+    return;
+  }
+
   try {
     const history = JSON.parse(localStorage.getItem('ew_downloads') || '[]');
     const item = {
@@ -38,16 +58,6 @@ function handleDownload(movie: Movie) {
     filtered.unshift(item);
     localStorage.setItem('ew_downloads', JSON.stringify(filtered.slice(0, 50)));
   } catch { /* ignore */ }
-
-  // Try to trigger native download (works in browsers that support it)
-  const a = document.createElement('a');
-  a.href = streamUrl;
-  a.download = movie.title + '.mp4';
-  a.target = '_blank';
-  a.rel = 'noreferrer';
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
 }
 
 export const MovieCard: React.FC<MovieCardProps> = ({

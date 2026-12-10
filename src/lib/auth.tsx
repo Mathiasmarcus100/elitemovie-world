@@ -1,13 +1,6 @@
 import { useState, useEffect, createContext, useContext, ReactNode } from 'react';
-import { UserProfile, Subscription, Notification, SubscriptionPlan } from './movie-api-types';
+import { UserProfile, Subscription, Notification } from './movie-api-types';
 import { supabase, isSupabaseConfigured } from './supabase';
-
-const SUBSCRIPTION_PLANS = {
-  free: { price: 0, days: 365 * 10 },
-  daily: { price: 1000, days: 1 },
-  weekly: { price: 7000, days: 7 },
-  monthly: { price: 30000, days: 30 },
-};
 
 interface AuthContextType {
   user: UserProfile | null;
@@ -22,7 +15,7 @@ interface AuthContextType {
   updateProfile: (data: Partial<UserProfile>) => Promise<{ success: boolean; error?: string }>;
   changePassword: (oldPass: string, newPass: string) => Promise<{ success: boolean; error?: string }>;
   resetPassword: (email: string) => Promise<{ success: boolean; error?: string }>;
-  updateSubscription: (plan: SubscriptionPlan) => Promise<void>;
+  setSubscription: (sub: Subscription) => void;
   grantFreeAccess: (userId: string) => Promise<void>;
   markNotificationRead: (id: string) => void;
   markAllNotificationsRead: () => void;
@@ -42,9 +35,9 @@ const AuthContext = createContext<AuthContextType | null>(null);
 
 function loadUser(): UserProfile | null {
   try {
-    const session = sessionStorage.getItem('ew_user');
     const local = localStorage.getItem('ew_user');
-    const data = session || local;
+    const session = sessionStorage.getItem('ew_user');
+    const data = local || session;
     return data ? JSON.parse(data) : null;
   } catch { return null; }
 }
@@ -96,6 +89,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [subscription, setSubscription] = useState<Subscription>(loadSubscription);
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [loading, setLoading] = useState(false);
+  const [rememberMe, setRememberMe] = useState<boolean>(() => {
+    try { return !sessionStorage.getItem('ew_user') || !!localStorage.getItem('ew_user'); } catch { return true; }
+  });
 
   // Load notifications on mount / user change (including Supabase broadcast)
   useEffect(() => {
@@ -130,15 +126,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [user?.id]);
 
-  // Persist user
+  // Persist user (single owner of ew_user writes; honors rememberMe)
   useEffect(() => {
     if (user) {
-      localStorage.setItem('ew_user', JSON.stringify(user));
+      const serialized = JSON.stringify(user);
+      if (rememberMe) {
+        localStorage.setItem('ew_user', serialized);
+        sessionStorage.removeItem('ew_user');
+      } else {
+        sessionStorage.setItem('ew_user', serialized);
+        localStorage.removeItem('ew_user');
+      }
     } else {
       localStorage.removeItem('ew_user');
       sessionStorage.removeItem('ew_user');
     }
-  }, [user]);
+  }, [user, rememberMe]);
 
   // Persist subscription
   useEffect(() => {
@@ -229,11 +232,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             free_access: profile?.free_access || false,
           };
 
+          setRememberMe(rememberMe);
           setUser(userProfile);
-          if (!rememberMe) {
-            sessionStorage.setItem('ew_user', JSON.stringify(userProfile));
-            localStorage.removeItem('ew_user');
-          }
 
           // Load subscription
           const { data: sub } = await supabase
@@ -250,22 +250,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
       }
 
-      // Local mock mode
-      const isAdmin = emailOrUsername.toLowerCase().includes('admin');
+      // Dev-only mock mode: never auto-grant admin, never accept in production.
+      if (import.meta.env.PROD) {
+        return { success: false, error: 'Authentication is not configured. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.' };
+      }
       const mockUser: UserProfile = {
         id: 'usr-' + Math.random().toString(36).substring(7),
         username: emailOrUsername.split('@')[0],
         full_name: emailOrUsername.split('@')[0].toUpperCase(),
         email: emailOrUsername.includes('@') ? emailOrUsername : undefined,
-        role: isAdmin ? 'admin' : 'user',
+        role: 'user',
         free_access: false,
       };
       registerLocalUser(mockUser);
+      setRememberMe(rememberMe);
       setUser(mockUser);
-      if (!rememberMe) {
-        sessionStorage.setItem('ew_user', JSON.stringify(mockUser));
-        localStorage.removeItem('ew_user');
-      }
       return { success: true };
     } catch (err: unknown) {
       return { success: false, error: err instanceof Error ? err.message : 'Login failed' };
@@ -353,7 +352,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return { success: true };
       }
 
-      // Mock mode
+      // Dev-only mock mode
+      if (import.meta.env.PROD) {
+        return { success: false, error: 'Authentication is not configured. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.' };
+      }
       const mockUser: UserProfile = {
         id: 'usr-' + Math.random().toString(36).substring(7),
         username: data.username,
@@ -375,6 +377,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const logout = async () => {
+    setRememberMe(true);
     if (isSupabaseConfigured()) {
       await supabase.auth.signOut();
     }
@@ -404,13 +407,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   };
 
-  const changePassword = async (_oldPass: string, newPass: string): Promise<{ success: boolean; error?: string }> => {
+  const changePassword = async (oldPass: string, newPass: string): Promise<{ success: boolean; error?: string }> => {
     try {
       if (isSupabaseConfigured()) {
+        if (!user?.email) return { success: false, error: 'No email on account to verify the current password.' };
+        const { error: reauthError } = await supabase.auth.signInWithPassword({ email: user.email, password: oldPass });
+        if (reauthError) return { success: false, error: 'Current password is incorrect.' };
         const { error } = await supabase.auth.updateUser({ password: newPass });
         if (error) return { success: false, error: error.message };
         return { success: true };
       }
+      if (import.meta.env.PROD) return { success: false, error: 'Authentication is not configured.' };
       return { success: true };
     } catch (err: unknown) {
       return { success: false, error: err instanceof Error ? err.message : 'Password change failed' };
@@ -430,35 +437,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch (err: unknown) {
       return { success: false, error: err instanceof Error ? err.message : 'Reset failed' };
     }
-  };
-
-  const updateSubscription = async (plan: SubscriptionPlan) => {
-    if (!user) return;
-    const cfg = SUBSCRIPTION_PLANS[plan];
-    const newSub: Subscription = {
-      id: 'sub-' + Math.random().toString(36).substring(7),
-      user_id: user.id,
-      plan,
-      status: 'active',
-      amount: cfg.price,
-      currency: 'UGX',
-      starts_at: new Date().toISOString(),
-      expires_at: new Date(Date.now() + cfg.days * 24 * 3600 * 1000).toISOString(),
-      created_at: new Date().toISOString(),
-    };
-
-    if (isSupabaseConfigured()) {
-      await supabase.from('subscriptions').insert({
-        user_id: newSub.user_id,
-        plan: newSub.plan,
-        status: newSub.status,
-        amount: newSub.amount,
-        currency: newSub.currency,
-        starts_at: newSub.starts_at,
-        expires_at: newSub.expires_at,
-      });
-    }
-    setSubscription(newSub);
   };
 
   const grantFreeAccess = async (userId: string) => {
@@ -522,7 +500,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       updateProfile,
       changePassword,
       resetPassword,
-      updateSubscription,
+      setSubscription,
       grantFreeAccess,
       markNotificationRead,
       markAllNotificationsRead,

@@ -37,26 +37,30 @@ export const Home: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    let cancelled = false;
     async function load() {
       setLoading(true);
       try {
-        // Fetch latest & most liked
+        // Pull any newly synced titles from the server proxy (additive merge,
+        // never deletes the bundled catalog). Falls back silently offline.
+        try { await movieApi.fetchFromApi(); } catch { /* keep bundled catalog */ }
+        if (cancelled) return;
         const latestMovies = movieApi.getLatest(24);
         setLatest(latestMovies);
         setMostLiked(movieApi.getMostLiked(20));
         setTotalMovies(movieApi.totalCount);
 
-        // Load genre sections
         const genreData: Record<string, Movie[]> = {};
         for (const genre of FAVOURITE_GENRES) {
           genreData[genre] = movieApi.getByGenre(genre, 20);
         }
         setGenreMovies(genreData);
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     }
     load();
+    return () => { cancelled = true; };
   }, []);
 
   return (

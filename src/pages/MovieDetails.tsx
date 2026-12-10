@@ -66,14 +66,34 @@ export const MovieDetails: React.FC = () => {
       return;
     }
 
+    setDownloadMsg('Preparing download…');
     const safeName = `${movie.title.replace(/[^a-z0-9]/gi, '_')}_EliteWatch.mp4`;
     const downloadHref = `/api/download?url=${encodeURIComponent(movie.stream_url)}&filename=${encodeURIComponent(safeName)}`;
-    const link = document.createElement('a');
-    link.href = downloadHref;
-    link.download = safeName;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+
+    // Only record history AFTER the proxy confirms the file is reachable.
+    let ok = false;
+    try {
+      const { data: sessionData } = isSupabaseConfigured() ? await supabase.auth.getSession() : { data: { session: null } };
+      const token = sessionData?.session?.access_token;
+      const res = await fetch(downloadHref, {
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+      });
+      ok = res.ok;
+      if (!res.ok) throw new Error('download failed');
+      const blob = await res.blob();
+      const objectUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = objectUrl;
+      link.download = safeName;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 10000);
+    } catch {
+      setDownloadMsg('⚠ Download failed — the file could not be fetched. Please try again or use Stream instead.');
+      return;
+    }
+    if (!ok) return;
 
     const dlItem = {
       id: `dl-${Date.now()}`,
@@ -122,6 +142,7 @@ export const MovieDetails: React.FC = () => {
     filtered.unshift(historyItem);
     localStorage.setItem('em_history', JSON.stringify(filtered.slice(0, 30)));
 
+    // Throttle remote writes: save at most every ~15s of playback, plus on unmount handled by caller if needed.
     if (user && isSupabaseConfigured() && progressSeconds % 15 === 0) {
       supabase.from('watch_history').upsert(
         {

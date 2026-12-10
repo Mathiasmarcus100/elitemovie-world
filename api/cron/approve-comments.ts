@@ -1,14 +1,9 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { createClient } from '@supabase/supabase-js';
+import { requireCronAuth } from '../_lib/cron-auth';
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
-  const authHeader = req.headers['authorization'];
-  const isVercelCron = Boolean(req.headers['x-vercel-cron']);
-  const cronSecret = process.env.CRON_SECRET;
-
-  if (cronSecret && !isVercelCron && authHeader !== `Bearer ${cronSecret}`) {
-    return res.status(401).json({ success: false, message: 'Unauthorized cron task execution' });
-  }
+  if (!requireCronAuth(req, res)) return;
 
   const startedAt = new Date().toISOString();
   const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
@@ -24,6 +19,19 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   const supabase = createClient(supabaseUrl, supabaseKey);
   const now = new Date().toISOString();
+
+  // Auto-approval is opt-in: only when AUTO_APPROVE_COMMENTS=true. Otherwise
+  // comments stay pending for manual moderation in the Admin panel.
+  if (process.env.AUTO_APPROVE_COMMENTS !== 'true') {
+    return res.status(200).json({
+      success: true,
+      task: 'approve-comments',
+      comments_approved: 0,
+      message: 'Auto-approval disabled (set AUTO_APPROVE_COMMENTS=true to enable).',
+      started_at: startedAt,
+      completed_at: new Date().toISOString(),
+    });
+  }
 
   const { data: approvedRows, error } = await supabase
     .from('comments')

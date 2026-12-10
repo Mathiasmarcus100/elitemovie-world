@@ -29,6 +29,21 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
   const supabase = supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null;
 
+  // Require a valid caller session and bind the payment to that user.
+  // This prevents prompt-spamming strangers or creating rows for other users.
+  const authHeader = String(req.headers.authorization || '');
+  const token = authHeader.replace(/^Bearer\s+/i, '').trim();
+  if (!supabase || !token) {
+    return res.status(401).json({ success: false, message: 'A valid login session is required to start payment.' });
+  }
+  const { data: callerData, error: callerError } = await supabase.auth.getUser(token);
+  if (callerError || !callerData?.user) {
+    return res.status(401).json({ success: false, message: 'Invalid or expired session.' });
+  }
+  if (callerData.user.id !== String(userId)) {
+    return res.status(403).json({ success: false, message: 'userId does not match the logged-in user.' });
+  }
+
   // Check if plan is enabled and fetch custom prices from site_settings
   let effectiveAmount = planCfg.amount;
   if (supabase) {

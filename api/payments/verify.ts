@@ -2,48 +2,57 @@ import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { createClient } from '@supabase/supabase-js';
 import { MarzPayClient } from '../_lib/marzpay';
 
-const PLAN_DAYS: Record<string, { amount: number; days: number }> = {
-  daily: { amount: 1000, days: 1 },
-  weekly: { amount: 7000, days: 7 },
-  monthly: { amount: 30000, days: 30 },
-};
-
+/**
+ * POST/GET /api/payments/verify
+ *
+ * Security rules:
+ * - The subscription plan is derived ONLY from the verified paid amount
+ *   (or the payment row created at collect time). Client-sent `plan` is ignored.
+ * - `userId` may only come from the payment row or the verified caller token.
+ * - Activation is idempotent via MarzPayClient.activateSubscription.
+ */
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== 'POST' && req.method !== 'GET') {
     return res.status(405).json({ success: false, message: 'Method not allowed' });
   }
 
-  const reference = String((req.method === 'GET' ? req.query.reference : req.body?.reference) || '').trim();
-  const userId = String(req.body?.userId || '').trim();
-  const plan = String(req.body?.plan || 'daily').trim();
+  const reference = String(
+    (req.method === 'GET' ? req.query.reference : '') || req.body?.reference || ''
+  ).trim();
+  const claimedUserId = String(req.body?.userId || '').trim();
 
   if (!reference) {
     return res.status(400).json({ success: false, message: 'Transaction reference is required.' });
   }
 
   const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
-  const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  const supabase = supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null;
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const supabase = supabaseUrl && serviceKey ? createClient(supabaseUrl, serviceKey) : null;
+
+  if (!supabase) {
+    return res.status(500).json({ success: false, verified: false, message: 'Supabase service role is not configured.' });
+  }
 
   try {
-    let existingPayment: { status?: string; user_id?: string; amount?: number } | null = null;
-    // Check if already verified in Supabase
-    if (supabase) {
-      const { data: existing } = await supabase
-        .from('payments')
-        .select('*')
-        .eq('provider_transaction_id', reference)
-        .maybeSingle();
+    const { data: existingPayment } = await supabase
+      .from('payments')
+      .select('status, user_id, amount, currency')
+      .eq('provider_transaction_id', reference)
+      .maybeSingle();
 
-      existingPayment = existing;
-      if (existing?.status === 'verified') {
-        return res.status(200).json({
-          success: true,
-          verified: true,
-          status: 'verified',
-          message: 'Payment already verified and subscription active.',
-        });
-      }
+    if (existingPayment?.status === 'verified') {
+      return res.status(200).json({
+        success: true,
+        verified: true,
+        status: 'verified',
+        plan: MarzPayClient.planForAmount(Number(existingPayment.amount)),
+        message: 'Payment already verified and subscription active.',
+      });
+    }
+
+    // If the caller sends a userId, it must match the payment's owner.
+    if (claimedUserId && existingPayment?.user_id && claimedUserId !== String(existingPayment.user_id)) {
+      return res.status(403).json({ success: false, verified: false, message: 'Reference does not belong to this user.' });
     }
 
     const tx = await MarzPayClient.checkTransaction(reference);
@@ -53,11 +62,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const isFailed = ['failed', 'cancelled', 'canceled', 'expired', 'rejected'].includes(txStatus);
 
     if (isFailed) {
-      if (supabase && existingPayment) {
+      if (existingPayment) {
         await supabase
           .from('payments')
           .update({ status: 'failed' })
-          .eq('provider_transaction_id', reference);
+          .eq('provider_transaction_id', reference)
+          .eq('status', 'pending');
       }
       return res.status(200).json({
         success: true,
@@ -76,45 +86,32 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       });
     }
 
-    const planInfo = PLAN_DAYS[plan] || PLAN_DAYS.daily;
-    const effectiveUserId = userId || existingPayment?.user_id || '';
-    const effectiveAmount = existingPayment?.amount ?? planInfo.amount;
+    // Verified success: amount from the gateway if present, else the collect-time row.
+    const gatewayAmount = Number((nestedTx?.amount as number) ?? (tx.data as { amount?: number })?.amount);
+    const amount = Number.isFinite(gatewayAmount) && gatewayAmount > 0
+      ? gatewayAmount
+      : Number(existingPayment?.amount || 0);
 
-    if (supabase && effectiveUserId) {
-      const now = new Date();
-      const expiresAt = new Date(now.getTime() + planInfo.days * 24 * 60 * 60 * 1000);
-
-      await supabase
-        .from('payments')
-        .upsert(
-          {
-            user_id: effectiveUserId,
-            provider: 'marzpay',
-            provider_transaction_id: reference,
-            amount: effectiveAmount,
-            currency: 'UGX',
-            status: 'verified',
-            verified_at: now.toISOString(),
-          },
-          { onConflict: 'provider_transaction_id' }
-        );
-
-      await supabase.from('subscriptions').insert({
-        user_id: effectiveUserId,
-        plan,
-        status: 'active',
-        amount: effectiveAmount,
-        currency: 'UGX',
-        starts_at: now.toISOString(),
-        expires_at: expiresAt.toISOString(),
-        granted_by_admin: false,
-      });
+    const effectiveUserId = String(existingPayment?.user_id || claimedUserId || '');
+    if (!effectiveUserId) {
+      return res.status(400).json({ success: false, verified: false, message: 'No user is associated with this payment.' });
     }
+    if (amount <= 0) {
+      return res.status(400).json({ success: false, verified: false, message: 'Verified amount is missing.' });
+    }
+
+    const { plan } = await MarzPayClient.activateSubscription(supabase, {
+      userId: effectiveUserId,
+      reference,
+      amount,
+      currency: String(existingPayment?.currency || tx.data?.currency || 'UGX'),
+    });
 
     return res.status(200).json({
       success: true,
       verified: true,
       status: 'verified',
+      plan,
       message: 'Payment verified and subscription activated!',
     });
   } catch (err: unknown) {

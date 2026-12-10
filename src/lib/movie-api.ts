@@ -172,12 +172,20 @@ class MovieApiClient {
       list = list.filter(m => m.type === params.type);
     }
 
+    const total = list.length;
+    const page = Math.max(1, params?.page ?? 1);
+    const limit = params?.limit && params.limit > 0 ? params.limit : total;
+    const start = (page - 1) * limit;
+    const paged = list.slice(start, start + limit);
+
     return {
       success: true,
-      data: list,
-      total: list.length,
+      data: paged,
+      total,
+      page,
+      page_size: limit,
       source: 'live_api',
-      message: `Loaded ${list.length} movies from EliteWatch catalog`,
+      message: `Loaded ${total} movies from EliteWatch catalog`,
     };
   }
 
@@ -193,6 +201,23 @@ class MovieApiClient {
         m.id === `ug-${externalId}`
     );
     if (found) return { success: true, data: found, source: 'live_api' };
+
+    // Dedicated details endpoint first (exact lookup), then search fallback.
+    try {
+      const res = await fetch(`/api/movie-details?id=${encodeURIComponent(externalId)}`, {
+        signal: AbortSignal.timeout(4500),
+      });
+      if (res.ok) {
+        const json = await res.json();
+        if (json.data && json.data.title) {
+          const mapped = mapRawToMovie(json.data as RawCatalogMovie);
+          this.addMovies([mapped]);
+          return { success: true, data: mapped, source: 'live_api' };
+        }
+      }
+    } catch {
+      /* fall through to search */
+    }
 
     try {
       const res = await fetch(`/api/movies?q=${encodeURIComponent(externalId)}`, {

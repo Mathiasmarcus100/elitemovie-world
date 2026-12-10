@@ -172,14 +172,99 @@ export class MarzPayClient {
     rawBody: string,
     secret = getMarzPayConfig().webhookSecret
   ): boolean {
-    if (!secret) return true;
+    // Fail closed: without a configured secret, no webhook can be trusted.
+    if (!secret) return false;
     if (!signatureHeader) return false;
     try {
       const expected = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
-      const sig = signatureHeader.replace(/^sha256=/i, '').trim();
-      return crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(sig));
+      const sig = signatureHeader.replace(/^sha256=/i, '').trim().toLowerCase();
+      const expectedBuf = Buffer.from(expected);
+      const sigBuf = Buffer.from(sig);
+      if (expectedBuf.length !== sigBuf.length) return false;
+      return crypto.timingSafeEqual(expectedBuf, sigBuf);
     } catch {
       return false;
     }
+  }
+
+  static isWebhookConfigured(): boolean {
+    return Boolean(getMarzPayConfig().webhookSecret);
+  }
+
+  /** Map a verified paid amount (UGX) to a plan. Server-side source of truth. */
+  static planForAmount(amount: number): 'daily' | 'weekly' | 'monthly' {
+    if (amount >= 20000) return 'monthly';
+    if (amount >= 5000) return 'weekly';
+    return 'daily';
+  }
+
+  static planDays(plan: string): number {
+    if (plan === 'monthly') return 30;
+    if (plan === 'weekly') return 7;
+    return 1;
+  }
+
+  /**
+   * Idempotently activate a subscription for a verified payment.
+   * Safe to call from verify + webhook + cron: the subscription is only
+   * inserted if the payment row was transitioned pending->verified by us,
+   * or if no verified activation exists yet for this transaction.
+   */
+  static async activateSubscription(
+    supabase: {
+      from: (table: string) => any; // eslint-disable-line @typescript-eslint/no-explicit-any
+    },
+    params: { userId: string; reference: string; amount: number; currency: string }
+  ): Promise<{ plan: string; days: number; alreadyActive: boolean }> {
+    const plan = this.planForAmount(params.amount);
+    const days = this.planDays(plan);
+    const now = new Date();
+
+    const { data: payment } = await supabase
+      .from('payments')
+      .select('status, user_id, amount')
+      .eq('provider_transaction_id', params.reference)
+      .maybeSingle();
+
+    if (payment?.status === 'verified') {
+      // Already activated by verify/webhook/cron — do not insert a duplicate.
+      return { plan, days, alreadyActive: true };
+    }
+
+    if (payment) {
+      const { error } = await supabase
+        .from('payments')
+        .update({ status: 'verified', verified_at: now.toISOString(), amount: params.amount })
+        .eq('provider_transaction_id', params.reference)
+        .eq('status', 'pending');
+      if (error) throw new Error(error.message);
+    } else {
+      const { error } = await supabase.from('payments').upsert(
+        {
+          user_id: params.userId,
+          provider: 'marzpay',
+          provider_transaction_id: params.reference,
+          amount: params.amount,
+          currency: params.currency || 'UGX',
+          status: 'verified',
+          verified_at: now.toISOString(),
+        },
+        { onConflict: 'provider_transaction_id' }
+      );
+      if (error) throw new Error(error.message);
+    }
+
+    const { error: subError } = await supabase.from('subscriptions').insert({
+      user_id: params.userId,
+      plan,
+      status: 'active',
+      amount: params.amount,
+      currency: params.currency || 'UGX',
+      starts_at: now.toISOString(),
+      expires_at: new Date(now.getTime() + days * 24 * 60 * 60 * 1000).toISOString(),
+      granted_by_admin: false,
+    });
+    if (subError) throw new Error(subError.message);
+    return { plan, days, alreadyActive: false };
   }
 }

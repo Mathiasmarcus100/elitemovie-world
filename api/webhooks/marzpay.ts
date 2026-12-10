@@ -2,26 +2,47 @@ import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { createClient } from '@supabase/supabase-js';
 import { MarzPayClient } from '../_lib/marzpay';
 
-const PLAN_DAYS: Record<string, { amount: number; days: number }> = {
-  daily: { amount: 1000, days: 1 },
-  weekly: { amount: 7000, days: 7 },
-  monthly: { amount: 30000, days: 30 },
+export const config = {
+  api: { bodyParser: false },
 };
 
+async function readRawBody(req: VercelRequest): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) {
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as string));
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+/**
+ * POST /api/webhooks/marzpay
+ * - Requires a valid HMAC signature over the RAW body (fail-closed).
+ * - Plan is derived from the paid amount / payment row, never from metadata alone.
+ * - Activation is idempotent (shared with verify + approve-payments cron).
+ */
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== 'POST') {
     return res.status(405).json({ success: false, message: 'Method not allowed' });
   }
 
-  const rawBody = typeof req.body === 'string' ? req.body : JSON.stringify(req.body || {});
+  const rawBody = await readRawBody(req);
   const sig = (req.headers['x-marzpay-signature'] || req.headers['x-signature']) as string | undefined;
 
-  if (sig && !MarzPayClient.verifyWebhook(sig, rawBody)) {
+  if (!MarzPayClient.isWebhookConfigured()) {
+    return res.status(500).json({ success: false, message: 'Webhook secret is not configured.' });
+  }
+  if (!MarzPayClient.verifyWebhook(sig, rawBody)) {
     return res.status(401).json({ success: false, message: 'Invalid webhook signature' });
   }
 
-  const payload = typeof req.body === 'string' ? JSON.parse(req.body) : req.body || {};
-  const data = payload.data || payload;
+  let payload: Record<string, unknown>;
+  try {
+    payload = rawBody ? JSON.parse(rawBody) : {};
+  } catch {
+    return res.status(400).json({ success: false, message: 'Invalid JSON body' });
+  }
+
+  const data = (payload.data as Record<string, unknown>) || payload;
   const reference = String(data.reference || data.transaction_id || data.uuid || '').trim();
   const status = String(data.status || payload.status || '').toLowerCase();
   const metadata = (data.metadata || payload.metadata || {}) as Record<string, string>;
@@ -40,10 +61,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const isSuccess = ['completed', 'successful', 'success', 'paid', 'verified'].includes(status);
 
   if (isSuccess) {
-    const now = new Date();
     const { data: existingPayment } = await supabase
       .from('payments')
-      .select('user_id, amount, status')
+      .select('user_id, amount, currency, status')
       .eq('provider_transaction_id', reference)
       .maybeSingle();
 
@@ -51,34 +71,28 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       return res.status(200).json({ success: true, status: 'verified', message: 'Already processed' });
     }
 
-    const userId = metadata.user_id || existingPayment?.user_id;
-    const plan = metadata.plan || (existingPayment?.amount === 30000 ? 'monthly' : existingPayment?.amount === 7000 ? 'weekly' : 'daily');
-    const planInfo = PLAN_DAYS[plan] || PLAN_DAYS.daily;
-    const effectiveAmount = existingPayment?.amount ?? planInfo.amount;
+    const userId = String(existingPayment?.user_id || metadata.user_id || '');
+    const gatewayAmount = Number(data.amount);
+    const amount = Number.isFinite(gatewayAmount) && gatewayAmount > 0
+      ? gatewayAmount
+      : Number(existingPayment?.amount || 0);
 
-    await supabase
-      .from('payments')
-      .update({ status: 'verified', verified_at: now.toISOString() })
-      .eq('provider_transaction_id', reference);
-
-    if (userId) {
-      const expiresAt = new Date(now.getTime() + planInfo.days * 24 * 60 * 60 * 1000);
-      await supabase.from('subscriptions').insert({
-        user_id: userId,
-        plan,
-        status: 'active',
-        amount: effectiveAmount,
-        currency: 'UGX',
-        starts_at: now.toISOString(),
-        expires_at: expiresAt.toISOString(),
-        granted_by_admin: false,
-      });
+    if (!userId || amount <= 0) {
+      return res.status(400).json({ success: false, message: 'Missing user or amount for verified payment.' });
     }
-  } else if (['failed', 'cancelled', 'canceled', 'expired'].includes(status)) {
+
+    await MarzPayClient.activateSubscription(supabase, {
+      userId,
+      reference,
+      amount,
+      currency: String(existingPayment?.currency || data.currency || 'UGX'),
+    });
+  } else if (['failed', 'cancelled', 'canceled', 'expired', 'rejected'].includes(status)) {
     await supabase
       .from('payments')
       .update({ status: 'failed' })
-      .eq('provider_transaction_id', reference);
+      .eq('provider_transaction_id', reference)
+      .eq('status', 'pending');
   }
 
   return res.status(200).json({ success: true, status });

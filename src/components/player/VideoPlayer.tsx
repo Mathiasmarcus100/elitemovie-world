@@ -82,6 +82,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     if (initialProgressSeconds > 0) video.currentTime = initialProgressSeconds;
 
     const handleLoadedMetadata = () => setDuration(video.duration);
+    const handleVolumeChangeEv = () => { setVolume(video.volume); setIsMuted(video.muted); };
     const handleTimeUpdate = () => {
       setCurrentTime(video.currentTime);
       if (onProgressRef.current) onProgressRef.current(Math.floor(video.currentTime), Math.floor(video.duration || 0));
@@ -96,6 +97,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     };
 
     video.addEventListener('loadedmetadata', handleLoadedMetadata);
+    video.addEventListener('volumechange', handleVolumeChangeEv);
     video.addEventListener('timeupdate', handleTimeUpdate);
     video.addEventListener('ended', handleEnded);
     document.addEventListener('fullscreenchange', handleFullscreenChange);
@@ -104,6 +106,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
 
     return () => {
       video.removeEventListener('loadedmetadata', handleLoadedMetadata);
+    video.removeEventListener('volumechange', handleVolumeChangeEv);
       video.removeEventListener('timeupdate', handleTimeUpdate);
       video.removeEventListener('ended', handleEnded);
       document.removeEventListener('fullscreenchange', handleFullscreenChange);
@@ -140,17 +143,20 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   };
 
   const toggleMute = () => {
-    if (!videoRef.current) return;
-    videoRef.current.muted = !isMuted;
-    setIsMuted(!isMuted);
+    const video = videoRef.current;
+    if (!video) return;
+    video.muted = !video.muted;
+    setIsMuted(video.muted);
   };
 
   const handleVolumeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (!videoRef.current) return;
+    const video = videoRef.current;
+    if (!video) return;
     const v = Number(e.target.value);
-    videoRef.current.volume = v;
+    video.volume = v;
+    video.muted = v === 0;
     setVolume(v);
-    setIsMuted(v === 0);
+    setIsMuted(video.muted);
   };
 
   const toggleFullscreen = async () => {
@@ -195,7 +201,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
             await containerRef.current.requestFullscreen();
           }
           await so.lock('landscape');
-          setRotated(false);
+          setRotated(true);
           return;
         } else if (!nextRotated && so.unlock) {
           so.unlock();
@@ -215,15 +221,24 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     resetHideTimer();
   };
 
-  const handleDownload = () => {
+  const handleDownload = async () => {
     if (!streamUrl) return;
     const safeName = `${title.replace(/[^a-z0-9]/gi, '_')}_EliteWatch.mp4`;
-    const a = document.createElement('a');
-    a.href = `/api/download?url=${encodeURIComponent(streamUrl)}&filename=${encodeURIComponent(safeName)}`;
-    a.download = safeName;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
+    try {
+      const res = await fetch(`/api/download?url=${encodeURIComponent(streamUrl)}&filename=${encodeURIComponent(safeName)}`);
+      if (!res.ok) throw new Error('download failed');
+      const blob = await res.blob();
+      const objectUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = objectUrl;
+      a.download = safeName;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 10000);
+    } catch {
+      setHasError(true);
+    }
   };
 
   const formatTime = (secs: number) => {

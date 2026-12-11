@@ -54,6 +54,12 @@ export const Navbar: React.FC = () => {
         <div className="flex items-center justify-between w-full lg:w-auto">
           <Link to="/" className="flex items-center space-x-2 py-1">
             <div className="flex items-center space-x-1.5">
+              <img
+                src="/brand/logo-128.png"
+                alt="EliteWatch UG logo"
+                className="w-9 h-9 rounded-[10px] object-cover shrink-0"
+                loading="eager"
+              />
               <span className="text-2xl font-black tracking-tight text-white">
                 ELITE<span className="text-green-500">WATCH</span>
               </span>

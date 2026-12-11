@@ -8,10 +8,18 @@ export const Footer: React.FC = () => {
 
         {/* Brand */}
         <div>
-          <Link to="/" className="text-xl font-black text-white block mb-3">
-            ELITE<span className="text-green-500">WATCH</span>
-            <span className="ml-2 text-[10px] font-bold tracking-widest px-1.5 py-0.5 rounded bg-green-500/20 text-green-400 border border-green-500/30">
-              UG
+          <Link to="/" className="flex items-center gap-2 text-xl font-black text-white mb-3">
+            <img
+              src="/brand/logo-128.png"
+              alt="EliteWatch UG logo"
+              className="w-9 h-9 rounded-[10px] object-cover shrink-0"
+              loading="lazy"
+            />
+            <span>
+              ELITE<span className="text-green-500">WATCH</span>
+              <span className="ml-2 text-[10px] font-bold tracking-widest px-1.5 py-0.5 rounded bg-green-500/20 text-green-400 border border-green-500/30 align-middle">
+                UG
+              </span>
             </span>
           </Link>
           <p className="text-xs text-gray-400 leading-relaxed mb-3">

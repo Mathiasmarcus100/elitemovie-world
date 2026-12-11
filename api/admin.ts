@@ -9,6 +9,9 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
  * - grant:       { targetId, plan } grants a free subscription (profiles.free_access + subscriptions row).
  * - set-free-for-all: { enabled } flips site_settings.free_access_for_all (global free plan
  *                     for every signed-in user; guests still must sign in).
+ * - set-plan-prices:  { prices: {daily,weekly,monthly} } upserts subscription_plan_prices
+ *                     (goes through service role so browser RLS can't block it).
+ * - set-plan-status:  { status: {daily,weekly,monthly} } upserts subscription_plans_enabled.
  *
  * Runs with the Supabase service-role key on the server, so RLS cannot block
  * admin operations the way direct browser (anon) writes often are.
@@ -327,6 +330,32 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           ? 'Free plan is ON for all signed-in users.'
           : 'Free plan for all is OFF. Users now need their own grant or a paid subscription.',
       });
+    }
+
+    if (action === 'set-plan-prices' || action === 'set-plan-status') {
+      const isPrices = action === 'set-plan-prices';
+      const raw = (isPrices ? body.prices : body.status) as Record<string, unknown> | undefined;
+      if (!raw || typeof raw !== 'object') {
+        return res.status(400).json({ success: false, message: `Missing ${isPrices ? 'prices' : 'status'} object.` });
+      }
+      const clean: Record<string, number | boolean> = {};
+      for (const plan of ['daily', 'weekly', 'monthly'] as const) {
+        clean[plan] = isPrices
+          ? Math.max(0, Math.round(Number(raw[plan]) || 0))
+          : raw[plan] !== false;
+      }
+      const { error: sErr } = await supabase.from('site_settings').upsert(
+        {
+          setting_key: isPrices ? 'subscription_plan_prices' : 'subscription_plans_enabled',
+          setting_value: clean,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'setting_key' }
+      );
+      if (sErr) {
+        return res.status(500).json({ success: false, message: `Failed to save ${isPrices ? 'prices' : 'plan status'}: ${sErr.message}` });
+      }
+      return res.status(200).json({ success: true, action, saved: clean });
     }
 
     return res.status(400).json({ success: false, message: `Unknown action: ${action}` });

@@ -196,10 +196,10 @@ export const Admin: React.FC = () => {
     const updated = { ...planStatus, [plan]: !planStatus[plan] };
     setPlanStatus(updated);
     localStorage.setItem('ew_plan_status', JSON.stringify(updated));
-    if (isSupabaseConfigured()) {
-      await supabase
-        .from('site_settings')
-        .upsert({ setting_key: 'subscription_plans_enabled', setting_value: updated }, { onConflict: 'setting_key' });
+    try {
+      await adminApi({ action: 'set-plan-status', status: updated });
+    } catch (err) {
+      setPriceSaveMsg(`⚠ Failed to save plan toggle: ${err instanceof Error ? err.message : 'unknown error'}`);
     }
   };
 
@@ -211,14 +211,11 @@ export const Admin: React.FC = () => {
     };
     setPlanPrices(sanitized);
     localStorage.setItem('ew_plan_prices', JSON.stringify(sanitized));
-    if (isSupabaseConfigured()) {
-      const { error } = await supabase
-        .from('site_settings')
-        .upsert({ setting_key: 'subscription_plan_prices', setting_value: sanitized }, { onConflict: 'setting_key' });
-      if (error) {
-        setPriceSaveMsg(`⚠ Failed to save prices: ${error.message}`);
-        return;
-      }
+    try {
+      await adminApi({ action: 'set-plan-prices', prices: sanitized });
+    } catch (err) {
+      setPriceSaveMsg(`⚠ Failed to save prices: ${err instanceof Error ? err.message : 'unknown error'}`);
+      return;
     }
     setPriceSaveMsg('✓ Subscription fees updated!');
     setTimeout(() => setPriceSaveMsg(''), 3000);

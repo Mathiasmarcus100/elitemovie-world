@@ -20,6 +20,11 @@ export function toDownloadUrl(streamUrl: string): string {
  * redirect URL so the browser downloads straight from upstream with resume
  * support instead of buffering the whole file as a blob in memory.
  *
+ * The actual download fetch carries the Bearer token itself (a plain
+ * <a> navigation cannot send Authorization headers, which is why downloads
+ * used to fail with 401). The server 302-redirects to the allowlisted
+ * upstream file, so the browser saves it natively from there.
+ *
  * Throws an Error with a user-facing message on failure (e.g. login required).
  */
 export async function startMovieDownload(streamUrl: string, title: string): Promise<string> {
@@ -36,22 +41,23 @@ export async function startMovieDownload(streamUrl: string, title: string): Prom
     } catch { /* fall through without auth header */ }
   }
 
-  // Confirm reachability + auth before navigating. HEAD keeps this cheap.
-  const check = await fetch(href, { method: 'HEAD', headers }).catch(() => null);
-  if (!check) throw new Error('Download failed — could not reach the download server. Check your connection and try again.');
-  if (check.status === 401) throw new Error('Please log in first, then tap Download again.');
-  if (check.status === 403) throw new Error('Download is not available for this title right now.');
-  if (!check.ok && check.status !== 405) throw new Error('Download failed — the file could not be reached. Please try again.');
+  // Fetch the redirect target ourselves so the Authorization header rides
+  // along. On success this resolves to the upstream file response; turn it
+  // into a blob URL the browser saves as the movie file.
+  const res = await fetch(href, { method: 'GET', headers }).catch(() => null);
+  if (!res) throw new Error('Download failed — could not reach the download server. Check your connection and try again.');
+  if (res.status === 401) throw new Error('Please log in first, then tap Download again.');
+  if (res.status === 403) throw new Error('Download is not available for this title right now.');
+  if (!res.ok) throw new Error('Download failed — the file could not be reached. Please try again.');
 
-  // Open the (redirect mode) proxy URL in a new tab. The browser follows the
-  // redirect to the upstream file and downloads it natively (with Range/resume).
+  const blob = await res.blob();
+  const objectUrl = URL.createObjectURL(blob);
   const a = document.createElement('a');
-  a.href = href;
+  a.href = objectUrl;
   a.download = safeName;
-  a.target = '_blank';
-  a.rel = 'noopener';
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
   return safeName;
 }

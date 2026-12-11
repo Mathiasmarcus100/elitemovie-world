@@ -57,11 +57,14 @@ function loadSubscription(): Subscription {
     id: 'sub-free',
     user_id: '',
     plan: 'free',
-    status: 'active',
+    status: 'expired',
     amount: 0,
     currency: 'UGX',
     starts_at: new Date().toISOString(),
-    expires_at: new Date(Date.now() + 365 * 10 * 24 * 3600 * 1000).toISOString(),
+    // No real subscription row loaded -> NOT active. Previously this default
+    // was 'active' for 10 years, which made hasActiveAccess true for every
+    // user even with the global free plan OFF.
+    expires_at: new Date(Date.now() - 1000).toISOString(),
     created_at: new Date().toISOString(),
   };
 }

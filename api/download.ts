@@ -47,6 +47,36 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(401).json({ success: false, message: 'Invalid or expired session.' });
   }
 
+  // Access check: admin, per-user free grant, global free-for-all ON, or an
+  // active paid subscription. Downloads stay blocked when free plan is OFF.
+  const service = supabaseServiceKey
+    ? createClient(supabaseUrl, supabaseServiceKey)
+    : authClient;
+  const uid = callerData.user.id;
+  const [{ data: profile }, { data: freeAllRow }, { data: activeSub }] = await Promise.all([
+    service.from('profiles').select('role, free_access').eq('id', uid).maybeSingle(),
+    service.from('site_settings').select('setting_value').eq('setting_key', 'free_access_for_all').maybeSingle(),
+    service
+      .from('subscriptions')
+      .select('id, expires_at')
+      .eq('user_id', uid)
+      .eq('status', 'active')
+      .gt('expires_at', new Date().toISOString())
+      .limit(1)
+      .maybeSingle(),
+  ]);
+  const freeForAllOn = (freeAllRow?.setting_value as { enabled?: unknown } | null)?.enabled === true;
+  const allowed =
+    profile?.role === 'admin' ||
+    profile?.free_access === true ||
+    freeForAllOn ||
+    !!activeSub;
+  // Mock/local users (no profiles row, no Supabase uid match) are denied too:
+  // only a real signed-in account with access may download.
+  if (!allowed) {
+    return res.status(403).json({ success: false, message: 'Download needs an active plan. Free plan for all is OFF.' });
+  }
+
   const rawUrl = String(req.query.url || '').trim();
   const rawName = String(req.query.filename || 'EliteWatch_Movie.mp4').trim();
 

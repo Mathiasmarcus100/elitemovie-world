@@ -10,7 +10,7 @@ import { startMovieDownload } from '../lib/download';
 
 export const MovieDetails: React.FC = () => {
   const { id } = useParams<{ id: string }>();
-  const { user } = useAuth();
+  const { user, hasActiveAccess } = useAuth();
   const [movie, setMovie] = useState<Movie | null>(null);
   const [loading, setLoading] = useState(true);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -64,6 +64,10 @@ export const MovieDetails: React.FC = () => {
   const handleDownload = async () => {
     if (!movie?.stream_url) {
       setDownloadMsg('Download link is not available for this title.');
+      return;
+    }
+    if (!hasActiveAccess) {
+      setDownloadMsg('⚠ Download needs an active plan. Free plan for all is OFF — get VIP or ask the admin for free access.');
       return;
     }
 
@@ -221,9 +225,17 @@ export const MovieDetails: React.FC = () => {
 
               {/* Action buttons */}
               <div className="flex flex-wrap items-center gap-3 pt-2">
+                {!hasActiveAccess && (
+                  <p className="w-full text-xs text-amber-400 font-semibold">
+                    🔒 No active plan — free plan for all is OFF.
+                    <Link to="/subscription" className="underline text-amber-300 ml-1">Get VIP</Link>
+                    <span className="text-neutral-400"> or ask the admin to turn free access ON.</span>
+                  </p>
+                )}
                 <button
                   onClick={() => setIsPlaying(true)}
-                  className="px-6 py-2.5 rounded bg-green-500 hover:bg-green-600 text-white font-bold text-sm shadow transition-colors"
+                  disabled={!hasActiveAccess}
+                  className={`px-6 py-2.5 rounded text-white font-bold text-sm shadow transition-colors ${hasActiveAccess ? 'bg-green-500 hover:bg-green-600' : 'bg-gray-600 cursor-not-allowed opacity-60'}`}
                 >
                   Stream / Play Video
                 </button>

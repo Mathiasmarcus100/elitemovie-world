@@ -1,0 +1,126 @@
+/**
+ * PWA registration + install/update helpers.
+ * Updates are automatic: the service worker is network-first for HTML/API,
+ * and we check for a new worker on load/focus/online. A waiting worker only
+ * reloads the page when it is safe (no <video> playing) or the user taps Update.
+ */
+
+let deferredInstallPrompt: Event | null = null;
+const installListeners = new Set<(available: boolean) => void>();
+const updateListeners = new Set<(available: boolean) => void>();
+
+function notifyInstall() {
+  const available = !!deferredInstallPrompt;
+  installListeners.forEach((fn) => { try { fn(available); } catch { /* ignore */ } });
+}
+function notifyUpdate(available: boolean) {
+  updateListeners.forEach((fn) => { try { fn(available); } catch { /* ignore */ } });
+}
+
+export function onInstallAvailable(fn: (available: boolean) => void): () => void {
+  installListeners.add(fn);
+  fn(!!deferredInstallPrompt);
+  return () => { installListeners.delete(fn); };
+}
+
+export function onUpdateAvailable(fn: (available: boolean) => void): () => void {
+  updateListeners.add(fn);
+  return () => { updateListeners.delete(fn); };
+}
+
+export async function promptInstall(): Promise<boolean> {
+  const evt = deferredInstallPrompt as (Event & { prompt?: () => Promise<void>; userChoice?: Promise<{ outcome: string }> }) | null;
+  if (!evt || typeof evt.prompt !== 'function') return false;
+  try {
+    await evt.prompt();
+    const choice = await evt.userChoice;
+    deferredInstallPrompt = null;
+    notifyInstall();
+    return choice?.outcome === 'accepted';
+  } catch {
+    return false;
+  }
+}
+
+export function isStandalone(): boolean {
+  try {
+    return window.matchMedia('(display-mode: standalone)').matches ||
+      (window.navigator as Navigator & { standalone?: boolean }).standalone === true;
+  } catch {
+    return false;
+  }
+}
+
+function isVideoPlaying(): boolean {
+  try {
+    return Array.from(document.querySelectorAll('video')).some((v) => !v.paused && !v.ended);
+  } catch {
+    return false;
+  }
+}
+
+let waitingWorker: ServiceWorker | null = null;
+let reloading = false;
+
+export function applyUpdate(): void {
+  if (waitingWorker) {
+    waitingWorker.postMessage({ type: 'SKIP_WAITING' });
+  } else {
+    // No waiting worker (first install / same version): safe reload picks up fresh HTML.
+    window.location.reload();
+  }
+}
+
+export function registerServiceWorker(): void {
+  if (!('serviceWorker' in navigator)) return;
+  if (import.meta.env.DEV) return; // avoid stale-cache pain in dev
+
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    deferredInstallPrompt = e;
+    notifyInstall();
+  });
+  window.addEventListener('appinstalled', () => {
+    deferredInstallPrompt = null;
+    notifyInstall();
+  });
+
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (reloading) return;
+    reloading = true;
+    // A new controller means the waiting worker activated: reload into the new version.
+    window.location.reload();
+  });
+
+  const register = async () => {
+    try {
+      const reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+      if (reg.waiting && navigator.serviceWorker.controller) {
+        waitingWorker = reg.waiting;
+        notifyUpdate(true);
+        if (!isVideoPlaying()) applyUpdate();
+      }
+      reg.addEventListener('updatefound', () => {
+        const installing = reg.installing;
+        if (!installing) return;
+        installing.addEventListener('statechange', () => {
+          if (installing.state === 'installed' && navigator.serviceWorker.controller) {
+            waitingWorker = installing;
+            notifyUpdate(true);
+            if (!isVideoPlaying()) applyUpdate();
+          }
+        });
+      });
+      // Periodic + on-focus/online checks so installed apps update automatically.
+      const check = () => { reg.update().catch(() => { /* offline */ }); };
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
+      window.addEventListener('online', check);
+      window.addEventListener('focus', check);
+    } catch {
+      /* SW registration must never break the app */
+    }
+  };
+
+  if (document.readyState === 'complete') register();
+  else window.addEventListener('load', register, { once: true });
+}

@@ -17,6 +17,7 @@ import { Register } from './pages/Register';
 import { ResetPassword } from './pages/ResetPassword';
 import { Admin } from './pages/Admin';
 import { AdminMovieGate } from './components/auth/AdminMovieGate';
+import { PwaInstallBanner } from './components/pwa/PwaInstallBanner';
 
 export function App() {
   return (
@@ -25,6 +26,7 @@ export function App() {
         <div className="min-h-screen flex flex-col bg-[#0a0a0c] text-white selection:bg-rose-600 selection:text-white">
           <Navbar />
           <NotificationPopup />
+          <PwaInstallBanner />
           <main className="flex-1 pb-16">
             <Routes>
               <Route path="/" element={<AdminMovieGate><Home /></AdminMovieGate>} />

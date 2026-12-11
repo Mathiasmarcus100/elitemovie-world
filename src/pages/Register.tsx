@@ -69,8 +69,23 @@ export const Register: React.FC = () => {
     if (!/^[a-zA-Z0-9_]+$/.test(form.username)) {
       return setError('Username can only contain letters, numbers, and underscores.');
     }
-    if (!form.email.includes('@')) {
-      return setError('Please enter a valid email address.');
+    const email = form.email.trim().toLowerCase();
+    const emailParts = email.split('@');
+    const emailDomain = emailParts[1] || '';
+    if (
+      emailParts.length !== 2 ||
+      !emailParts[0] ||
+      !emailDomain.includes('.') ||
+      emailDomain.endsWith('.local') ||
+      emailDomain === 'localhost' ||
+      emailDomain === 'example.local' ||
+      emailDomain.endsWith('.example') ||
+      emailDomain === 'example.com' ||
+      emailDomain === 'example.org' ||
+      emailDomain === 'example.net' ||
+      emailDomain === 'test.local'
+    ) {
+      return setError('Please enter a real email address you can access — password reset links are sent there. Fake/local emails (e.g. .local, example.com) will lock you out.');
     }
     if (form.phone.length < 7) {
       return setError('Please enter a valid phone number.');

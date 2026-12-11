@@ -307,6 +307,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const register = async (data: RegisterData): Promise<{ success: boolean; error?: string }> => {
     setLoading(true);
     try {
+      // Block undeliverable/local emails: Supabase password-recovery mail would
+      // go to an inbox nobody owns and permanently lock the account out.
+      {
+        const email = String(data.email || '').trim().toLowerCase();
+        const parts = email.split('@');
+        const domain = parts[1] || '';
+        if (
+          parts.length !== 2 || !parts[0] || !domain.includes('.') ||
+          domain.endsWith('.local') || domain === 'localhost' ||
+          domain === 'example.com' || domain === 'example.org' || domain === 'example.net' ||
+          domain.endsWith('.example')
+        ) {
+          return { success: false, error: 'Please use a real email address you can access. Fake/local emails cannot receive password reset links.' };
+        }
+      }
       if (isSupabaseConfigured()) {
         // Check username uniqueness first
         const { data: existing } = await supabase

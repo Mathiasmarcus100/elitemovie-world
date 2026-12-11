@@ -326,6 +326,8 @@ interface RawUpstreamItem {
   title?: string;
   vj?: string;
   category_id?: string;
+  category_name?: string;
+  downloadurl?: string;
   image?: string;
   backdrop?: string;
   playingurl?: string;
@@ -579,25 +581,38 @@ async function runSyncMovies(supabase: SupabaseClient | null, force = false): Pr
   const startedAt = new Date().toISOString();
   const baseUrl = (process.env.MOVIE_API_BASE_URL || 'https://movie-api.shacks.tech').replace(/\/+$/, '');
   const apiKey = process.env.MOVIE_API_KEY;
-  const headers: Record<string, string> = { 'User-Agent': 'Mozilla/5.0 EliteWatch/1.0' };
+  const headers: Record<string, string> = {
+    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+    'Accept': 'application/json',
+    'Referer': `${baseUrl}/`,
+  };
   if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
 
   const collected: RawUpstreamItem[] = [];
-  for (const path of ['/movies', '/latest', '/series']) {
+  const upstreamStatus: Record<string, string> = {};
+  // Upstream (movie-api.shacks.tech) now serves its catalogue from /dashboard
+  // (its own frontend fetches `/dashboard` with Accept: application/json);
+  // the old /movies, /latest, /series paths return the SPA HTML page.
+  for (const path of ['/dashboard', '/movies', '/latest', '/series']) {
     try {
-      const r = await fetch(`${baseUrl}${path}`, { headers, signal: AbortSignal.timeout(8000) });
+      const r = await fetch(`${baseUrl}${path}`, { headers, signal: AbortSignal.timeout(15000) });
+      upstreamStatus[path] = String(r.status);
       if (r.ok) {
-        const json = await r.json();
+        const rawText = await r.text();
+        let json: any;
+        try { json = JSON.parse(rawText); } catch { continue; }
         const items: RawUpstreamItem[] = [
           ...(Array.isArray(json) ? json : []),
           ...(json.movies || []),
           ...(json.latest || []),
+          ...(json.episodes || []),
           ...(json.series || []).map((s: RawUpstreamItem) => ({ ...s, is_series: true })),
         ];
         collected.push(...items);
+        if (collected.length > 0) break; // first working catalogue endpoint wins
       }
-    } catch {
-      // continue to next endpoint
+    } catch (e) {
+      upstreamStatus[path] = `ERR:${(e as Error)?.message || 'fetch_failed'}`;
     }
   }
 
@@ -619,9 +634,13 @@ async function runSyncMovies(supabase: SupabaseClient | null, force = false): Pr
       poster_url: raw.image || '',
       backdrop_url: raw.backdrop || raw.image || '',
       release_year: inferYear(raw),
-      genre: (raw.category_id && CATEGORY_GENRE_MAP[String(raw.category_id)]) || ['Action'],
+      genre: (raw.category_id && CATEGORY_GENRE_MAP[String(raw.category_id)]) || (raw.category_name ? [raw.category_name] : ['Action']),
       vj_name: raw.vj || 'VJ Junior',
-      stream_url: raw.playingurl || raw.streamurl || null,
+      stream_url: (() => {
+        const u = raw.playingurl || raw.streamurl || raw.downloadurl || null;
+        if (!u) return null;
+        return u.startsWith('http') ? u : `${baseUrl}${u.startsWith('/') ? u : `/${u}`}`;
+      })(),
       type: raw.is_series ? 'series' : 'movie',
       last_synced_at: new Date().toISOString(),
     }));
@@ -647,6 +666,7 @@ async function runSyncMovies(supabase: SupabaseClient | null, force = false): Pr
     records_processed: uniqueMap.size,
     added,
     total: totalInDb,
+    upstream_status: upstreamStatus,
   };
 }
 

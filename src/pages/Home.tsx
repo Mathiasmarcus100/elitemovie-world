@@ -4,6 +4,7 @@ import { MovieRow } from '../components/movie/MovieRow';
 import { movieApi } from '../lib/movie-api';
 import { Movie } from '../lib/movie-api-types';
 import { FAVOURITE_GENRES } from '../lib/movie-api-mappers';
+import { useAuth } from '../lib/auth';
 
 const TYPEWRITER_ITEMS = [
   'EliteWatch UG',
@@ -27,6 +28,7 @@ export const Home: React.FC = () => {
   const [genreMovies, setGenreMovies] = useState<Record<string, Movie[]>>({});
   const [loading, setLoading] = useState(true);
   const [totalMovies, setTotalMovies] = useState(0);
+  const { isAdmin } = useAuth();
 
   // Typewriter rotation
   useEffect(() => {
@@ -48,7 +50,9 @@ export const Home: React.FC = () => {
         const latestMovies = movieApi.getLatest(24);
         setLatest(latestMovies);
         setMostLiked(movieApi.getMostLiked(20));
-        setTotalMovies(movieApi.totalCount);
+        // Catalog size is admin-only. Keep the count for admins; never
+        // fetch/store/show it for regular visitors.
+        setTotalMovies(isAdmin ? movieApi.totalCount : 0);
 
         const genreData: Record<string, Movie[]> = {};
         for (const genre of FAVOURITE_GENRES) {
@@ -61,7 +65,7 @@ export const Home: React.FC = () => {
     }
     load();
     return () => { cancelled = true; };
-  }, []);
+  }, [isAdmin]);
 
   return (
     <div className="w-full">
@@ -92,8 +96,8 @@ export const Home: React.FC = () => {
             Watch Translated Movies Online & TV Shows — Katandika Butandisi — Twolekede Ekyatuleese | Ekiseera Kyoona Woona Wooli.
           </p>
 
-          {/* Movie count badge */}
-          {totalMovies > 0 && (
+          {/* Movie count badge — admins only */}
+          {isAdmin && totalMovies > 0 && (
             <div className="px-4 py-1.5 rounded-full bg-green-500/20 border border-green-500/40 text-green-300 text-xs font-bold">
               🎬 {totalMovies.toLocaleString()} Movies & Series in Catalog
             </div>

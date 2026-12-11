@@ -3,6 +3,36 @@ import { mapRawToMovie, RawCatalogMovie } from './movie-api-mappers';
 import catalogJson from './movies_catalog.json';
 
 /**
+ * Newest-first ordering for every public listing.
+ * Priority: upstream timestamp (newest) → numeric external id (higher = newer)
+ * → last_synced_at/created_at (newest). Sha- ids have no numeric part, so
+ * timestamp dominates for live records; bundled rows fall back to id order.
+ */
+export function compareMoviesNewestFirst(a: Movie, b: Movie): number {
+  const aTs = a.timestamp ? Date.parse(a.timestamp) : NaN;
+  const bTs = b.timestamp ? Date.parse(b.timestamp) : NaN;
+  const aHasTs = !Number.isNaN(aTs);
+  const bHasTs = !Number.isNaN(bTs);
+  if (aHasTs && bHasTs && aTs !== bTs) return bTs - aTs;
+  if (aHasTs !== bHasTs) return aHasTs ? -1 : 1;
+
+  const aNum = Number(a.external_movie_id);
+  const bNum = Number(b.external_movie_id);
+  const aHasNum = !Number.isNaN(aNum) && String(a.external_movie_id).trim() !== '';
+  const bHasNum = !Number.isNaN(bNum) && String(b.external_movie_id).trim() !== '';
+  if (aHasNum && bHasNum && aNum !== bNum) return bNum - aNum;
+
+  const aSync = a.last_synced_at || a.created_at || '';
+  const bSync = b.last_synced_at || b.created_at || '';
+  if (aSync || bSync) return bSync.localeCompare(aSync);
+  return 0;
+}
+
+export function sortMoviesNewestFirst(movies: Movie[]): Movie[] {
+  return [...movies].sort(compareMoviesNewestFirst);
+}
+
+/**
  * EliteWatch Movie API Client
  * Uses the local catalog + serverless proxy fetch with additive sync (never deletes existing movies).
  */
@@ -137,6 +167,9 @@ class MovieApiClient {
           seen.add(lm.external_movie_id);
         }
       }
+      // Search hits stay relevance-ordered within each source, but the merged
+      // set is presented newest-first so fresh titles surface immediately.
+      merged.sort(compareMoviesNewestFirst);
 
       return {
         success: true,
@@ -150,13 +183,8 @@ class MovieApiClient {
     // Browse / filter view
     let list = [...this.masterCatalog];
 
-    // Sort newest first (by timestamp or numeric external_movie_id)
-    list.sort((a, b) => {
-      if (a.timestamp && b.timestamp) return b.timestamp.localeCompare(a.timestamp);
-      const aNum = Number(a.external_movie_id) || 0;
-      const bNum = Number(b.external_movie_id) || 0;
-      return bNum - aNum;
-    });
+    // New movies first
+    list.sort(compareMoviesNewestFirst);
 
     if (params?.genre && params.genre !== 'All') {
       const g = params.genre.toLowerCase();
@@ -286,13 +314,7 @@ class MovieApiClient {
    * Get latest movies (by newest timestamp / highest ID)
    */
   getLatest(limit = 24): Movie[] {
-    return [...this.masterCatalog]
-      .sort((a, b) => {
-        if (a.timestamp && b.timestamp) return b.timestamp.localeCompare(a.timestamp);
-        const aNum = Number(a.external_movie_id) || 0;
-        const bNum = Number(b.external_movie_id) || 0;
-        return bNum - aNum;
-      })
+    return sortMoviesNewestFirst(this.masterCatalog)
       .slice(0, limit);
   }
 
@@ -312,6 +334,7 @@ class MovieApiClient {
     const g = genre.toLowerCase();
     return this.masterCatalog
       .filter(m => m.genre.some(item => item.toLowerCase().includes(g)))
+      .sort(compareMoviesNewestFirst)
       .slice(0, limit);
   }
 }

@@ -26,6 +26,23 @@ function getStoredPlanPrices(): Record<'daily' | 'weekly' | 'monthly', number> {
   } catch { return DEFAULT_PLAN_PRICES; }
 }
 
+
+async function adminApi<T = any>(body: Record<string, unknown>): Promise<T> {
+  const { data } = await supabase.auth.getSession();
+  const token = data?.session?.access_token;
+  if (!token) throw new Error('Your session has expired. Please log in again.');
+  const res = await fetch('/api/admin', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify(body),
+  });
+  const data2 = await res.json().catch(() => ({} as Record<string, unknown>));
+  if (!res.ok || data2.success === false) {
+    throw new Error(String(data2.message || `Admin request failed (HTTP ${res.status})`));
+  }
+  return data2 as T;
+}
+
 export const Admin: React.FC = () => {
   const { user, isAdmin, addNotification } = useAuth();
   const [activeTab, setActiveTab] = useState<'overview' | 'notifications' | 'users' | 'subscriptions' | 'movies' | 'settings'>('overview');
@@ -145,12 +162,19 @@ export const Admin: React.FC = () => {
 
   const runManualSync = async () => {
     setSyncing(true);
-    setSyncStatus('⏳ Fetching movies from API...');
+    setSyncStatus('⏳ Syncing movies from upstream (this can take a few seconds)...');
     try {
-      const result = await movieApi.fetchFromApi();
-      setSyncStatus(`✓ Sync complete! Added ${result.added} new movies. Total in catalog: ${result.total}`);
-    } catch {
-      setSyncStatus('⚠ Sync triggered (check serverless logs for details).');
+      const result = await adminApi<{ added?: number; total?: number; records_processed?: number; skipped?: boolean; upstream_status?: Record<string, string> }>({
+        action: 'sync-movies',
+      });
+      const up = result.upstream_status ? ` Upstream: ${Object.entries(result.upstream_status).map(([k, v]) => `${k}=${v}`).join(', ')}.` : '';
+      setSyncStatus(
+        result.skipped
+          ? '✓ Already synced recently — no new sync needed.'
+          : `✓ Sync complete! Processed ${result.records_processed ?? 0}, added ${result.added ?? 0} new movies. Total: ${result.total ?? '?'}付${up}`.replace('付', '')
+      );
+    } catch (err) {
+      setSyncStatus(`⚠ Sync failed: ${err instanceof Error ? err.message : 'unknown error'}`);
     } finally {
       setSyncing(false);
     }
@@ -211,26 +235,12 @@ export const Admin: React.FC = () => {
       return;
     }
     const targetId = grantUserId.trim();
-    const daysMap = { free: 365 * 10, daily: 1, weekly: 7, monthly: 30 };
-
-    if (isSupabaseConfigured()) {
-      await supabase
-        .from('profiles')
-        .update({ free_access: true, free_access_granted_at: new Date().toISOString() })
-        .eq('id', targetId);
-
-      await supabase.from('subscriptions').insert({
-        user_id: targetId,
-        plan: grantPlan,
-        status: 'active',
-        amount: 0,
-        currency: 'UGX',
-        starts_at: new Date().toISOString(),
-        expires_at: new Date(Date.now() + daysMap[grantPlan] * 24 * 3600 * 1000).toISOString(),
-        granted_by_admin: true,
-      });
+    try {
+      await adminApi({ action: 'grant', targetId, plan: grantPlan });
+    } catch (err) {
+      setGrantMsg(`⚠ Grant failed: ${err instanceof Error ? err.message : 'unknown error'}`);
+      return;
     }
-
     try {
       const grants = JSON.parse(localStorage.getItem('ew_free_grants') || '[]');
       grants.push({
@@ -249,13 +259,11 @@ export const Admin: React.FC = () => {
 
   const togglePromoteAdmin = async (target: UserProfile) => {
     const newRole = target.role === 'admin' ? 'user' : 'admin';
-    if (isSupabaseConfigured()) {
-      await supabase.from('profiles').update({ role: newRole }).eq('id', target.id);
-      if (newRole === 'admin') {
-        await supabase.from('admin_users').upsert({ user_id: target.id }, { onConflict: 'user_id' });
-      } else {
-        await supabase.from('admin_users').delete().eq('user_id', target.id);
-      }
+    try {
+      await adminApi({ action: 'promote', targetId: target.id, role: newRole });
+    } catch (err) {
+      setGrantMsg(`⚠ ${err instanceof Error ? err.message : 'Promotion failed'}`);
+      return;
     }
     setUsersList(prev => prev.map(u => (u.id === target.id ? { ...u, role: newRole } : u)));
     try {

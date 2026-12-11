@@ -126,6 +126,37 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [user?.id]);
 
+  // Refresh role / free_access from the DB whenever the signed-in user changes,
+  // so admin promotion takes effect without requiring a fresh login.
+  useEffect(() => {
+    if (!user?.id || !isSupabaseConfigured()) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const { data: profile } = await supabase
+          .from('profiles')
+          .select('role, free_access, username, full_name, email, phone')
+          .eq('id', user.id)
+          .maybeSingle();
+        if (cancelled || !profile) return;
+        setUser(prev => {
+          if (!prev || prev.id !== user.id) return prev;
+          if (prev.role === profile.role && !!prev.free_access === !!profile.free_access) return prev;
+          return {
+            ...prev,
+            role: (profile.role as UserProfile['role']) || prev.role,
+            free_access: !!profile.free_access,
+            username: profile.username || prev.username,
+            full_name: profile.full_name || prev.full_name,
+            email: profile.email || prev.email,
+            phone: profile.phone || prev.phone,
+          };
+        });
+      } catch { /* ignore */ }
+    })();
+    return () => { cancelled = true; };
+  }, [user?.id]);
+
   // Persist user (single owner of ew_user writes; honors rememberMe)
   useEffect(() => {
     if (user) {

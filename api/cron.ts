@@ -1,14 +1,654 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { requireCronAuth } from './_lib/cron-auth';
-import {
-  getServiceSupabase,
-  runApproveComments,
-  runApprovePayments,
-  runCheckApi,
-  runExpireSubscriptions,
-  runSyncMovies,
-  type TaskResult,
-} from './_lib/cron-tasks';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { timingSafeEqual } from 'crypto';
+import crypto from 'crypto';
+
+// ---------------------------------------------------------------------------
+// INLINED LIBS (api/_lib/* imports crash at function load on this deployment;
+// handlers must be self-contained). Generated 2026-12-11.
+// ---------------------------------------------------------------------------
+const DEFAULT_MARZPAY_API_URL = 'https://wallet.wearemarz.com/api/v1';
+
+function getMarzPayConfig() {
+  const apiUrl = (process.env.MARZPAY_API_URL || DEFAULT_MARZPAY_API_URL).replace(/\/+$/, '');
+  const apiKey = process.env.MARZPAY_API_KEY || '';
+  const apiSecret = process.env.MARZPAY_API_SECRET || '';
+  const basicAuth = process.env.MARZPAY_BASIC_AUTH || '';
+  const webhookSecret = process.env.MARZPAY_WEBHOOK_SECRET || apiSecret || '';
+  return { apiUrl, apiKey, apiSecret, basicAuth, webhookSecret };
+}
+
+interface MarzPayCollectResponse {
+  status: string;
+  message?: string;
+  data?: {
+    reference?: string;
+    uuid?: string;
+    transaction_id?: string;
+    status?: string;
+    amount?: number;
+    currency?: string;
+    [key: string]: unknown;
+  };
+}
+
+const COUNTRY_CALLING_CODES: Record<string, string> = {
+  UG: '256',
+  KE: '254',
+  RW: '250',
+  TZ: '255',
+  CD: '243',
+  ZM: '260',
+  CM: '237',
+  GH: '233',
+  NG: '234',
+  ZA: '27',
+};
+
+class MarzPayClient {
+  static getAuthHeader(): string {
+    const { apiKey, apiSecret, basicAuth } = getMarzPayConfig();
+    if (basicAuth) {
+      return `Basic ${basicAuth}`;
+    }
+    if (apiKey && apiSecret) {
+      const token = Buffer.from(`${apiKey}:${apiSecret}`).toString('base64');
+      return `Basic ${token}`;
+    }
+    return `Bearer ${apiKey}`;
+  }
+
+  static isConfigured(): boolean {
+    const { apiKey, apiSecret, basicAuth } = getMarzPayConfig();
+    return Boolean(basicAuth || (apiKey && apiSecret) || apiKey);
+  }
+
+  static formatPhoneNumber(phoneNumber: string, country = 'UG'): string {
+    const clean = phoneNumber.replace(/[^0-9+]/g, '');
+    if (clean.startsWith('+')) return clean;
+
+    const code = COUNTRY_CALLING_CODES[country.toUpperCase()];
+    if (code) {
+      if (clean.startsWith(code)) return `+${clean}`;
+      if (clean.startsWith('0')) return `+${code}${clean.substring(1)}`;
+      return `+${code}${clean}`;
+    }
+
+    return `+${clean}`;
+  }
+
+  static async collectMoney(params: {
+    amount: number;
+    phoneNumber: string;
+    country?: string;
+    currency?: string;
+    description: string;
+    reference?: string;
+    callbackUrl: string;
+    metadata?: Record<string, string | number>;
+  }): Promise<{ reference: string; response: MarzPayCollectResponse }> {
+    if (!this.isConfigured()) {
+      throw new Error('MarzPay credentials are not configured.');
+    }
+
+    const country = (params.country || 'UG').trim().toUpperCase();
+    const formattedPhone = this.formatPhoneNumber(params.phoneNumber, country);
+    const reference = params.reference || crypto.randomUUID();
+
+    const payload: Record<string, unknown> = {
+      amount: Math.round(params.amount),
+      phone_number: formattedPhone,
+      country,
+      description: params.description,
+      reference,
+    };
+
+    if (params.callbackUrl && /^https:\/\/(?!localhost|127\.0\.0\.1)/i.test(params.callbackUrl)) {
+      payload.callback_url = params.callbackUrl;
+    }
+
+    if (params.metadata && Object.keys(params.metadata).length > 0) {
+      payload.metadata = params.metadata;
+    }
+
+    const { apiUrl } = getMarzPayConfig();
+    const endpoint = `${apiUrl}/collect-money`;
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        Authorization: this.getAuthHeader(),
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(15000),
+    });
+
+    const rawText = await res.text();
+    let data: MarzPayCollectResponse & { errors?: Record<string, string[]>; error_code?: string };
+    try {
+      data = rawText ? JSON.parse(rawText) : { status: 'error' };
+    } catch {
+      throw new Error(`Payment gateway returned invalid response (${res.status})`);
+    }
+
+    if (!res.ok) {
+      if (data.error_code === 'IP_WHITELIST_REQUIRED') {
+        throw new Error(
+          'MarzPay blocked this server IP (IP_WHITELIST_REQUIRED). Add the server IP or disable IP whitelist in MarzPay Dashboard > IP Whitelist.'
+        );
+      }
+      const validationMsg = data.errors ? Object.values(data.errors).flat().join(' ') : '';
+      throw new Error(validationMsg || data.message || `Payment gateway error (${res.status})`);
+    }
+
+    return { reference, response: data };
+  }
+
+  static async checkTransaction(reference: string): Promise<MarzPayCollectResponse> {
+    if (!this.isConfigured()) {
+      throw new Error('MarzPay credentials are not configured.');
+    }
+
+    const { apiUrl } = getMarzPayConfig();
+    const endpoint = `${apiUrl}/collect-money/${encodeURIComponent(reference)}`;
+    const res = await fetch(endpoint, {
+      method: 'GET',
+      headers: {
+        Authorization: this.getAuthHeader(),
+        Accept: 'application/json',
+      },
+      signal: AbortSignal.timeout(15000),
+    });
+
+    const rawText = await res.text();
+    let data: MarzPayCollectResponse;
+    try {
+      data = rawText ? JSON.parse(rawText) : { status: 'error' };
+    } catch {
+      throw new Error(`Verification returned invalid response (${res.status})`);
+    }
+    if (!res.ok) {
+      throw new Error(data.message || `Verification error (${res.status})`);
+    }
+    return data;
+  }
+
+  static verifyWebhook(
+    signatureHeader: string | null | undefined,
+    rawBody: string,
+    secret = getMarzPayConfig().webhookSecret
+  ): boolean {
+    // Fail closed: without a configured secret, no webhook can be trusted.
+    if (!secret) return false;
+    if (!signatureHeader) return false;
+    try {
+      const expected = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+      const sig = signatureHeader.replace(/^sha256=/i, '').trim().toLowerCase();
+      const expectedBuf = Buffer.from(expected);
+      const sigBuf = Buffer.from(sig);
+      if (expectedBuf.length !== sigBuf.length) return false;
+      return crypto.timingSafeEqual(expectedBuf, sigBuf);
+    } catch {
+      return false;
+    }
+  }
+
+  static isWebhookConfigured(): boolean {
+    return Boolean(getMarzPayConfig().webhookSecret);
+  }
+
+  /** Map a verified paid amount (UGX) to a plan. Server-side source of truth. */
+  static planForAmount(amount: number): 'daily' | 'weekly' | 'monthly' {
+    if (amount >= 20000) return 'monthly';
+    if (amount >= 5000) return 'weekly';
+    return 'daily';
+  }
+
+  static planDays(plan: string): number {
+    if (plan === 'monthly') return 30;
+    if (plan === 'weekly') return 7;
+    return 1;
+  }
+
+  /**
+   * Idempotently activate a subscription for a verified payment.
+   * Safe to call from verify + webhook + cron: the subscription is only
+   * inserted if the payment row was transitioned pending->verified by us,
+   * or if no verified activation exists yet for this transaction.
+   */
+  static async activateSubscription(
+    supabase: {
+      from: (table: string) => any; // eslint-disable-line @typescript-eslint/no-explicit-any
+    },
+    params: { userId: string; reference: string; amount: number; currency: string }
+  ): Promise<{ plan: string; days: number; alreadyActive: boolean }> {
+    const plan = this.planForAmount(params.amount);
+    const days = this.planDays(plan);
+    const now = new Date();
+
+    const { data: payment } = await supabase
+      .from('payments')
+      .select('status, user_id, amount')
+      .eq('provider_transaction_id', params.reference)
+      .maybeSingle();
+
+    if (payment?.status === 'verified') {
+      // Already activated by verify/webhook/cron — do not insert a duplicate.
+      return { plan, days, alreadyActive: true };
+    }
+
+    if (payment) {
+      const { error } = await supabase
+        .from('payments')
+        .update({ status: 'verified', verified_at: now.toISOString(), amount: params.amount })
+        .eq('provider_transaction_id', params.reference)
+        .eq('status', 'pending');
+      if (error) throw new Error(error.message);
+    } else {
+      const { error } = await supabase.from('payments').upsert(
+        {
+          user_id: params.userId,
+          provider: 'marzpay',
+          provider_transaction_id: params.reference,
+          amount: params.amount,
+          currency: params.currency || 'UGX',
+          status: 'verified',
+          verified_at: now.toISOString(),
+        },
+        { onConflict: 'provider_transaction_id' }
+      );
+      if (error) throw new Error(error.message);
+    }
+
+    const { error: subError } = await supabase.from('subscriptions').insert({
+      user_id: params.userId,
+      plan,
+      status: 'active',
+      amount: params.amount,
+      currency: params.currency || 'UGX',
+      starts_at: now.toISOString(),
+      expires_at: new Date(now.getTime() + days * 24 * 60 * 60 * 1000).toISOString(),
+      granted_by_admin: false,
+    });
+    if (subError) throw new Error(subError.message);
+    return { plan, days, alreadyActive: false };
+  }
+}
+
+// --- cron-auth ---
+/**
+ * Fail-closed cron authorization for external schedulers (e.g. cron-job.org).
+ * Requires `Authorization: Bearer <CRON_SECRET>` or `x-cron-secret: <CRON_SECRET>`.
+ */
+function requireCronAuth(req: VercelRequest, res: VercelResponse): boolean {
+  const cronSecret = process.env.CRON_SECRET;
+  if (!cronSecret) {
+    res.status(500).json({ success: false, message: 'CRON_SECRET is not configured.' });
+    return false;
+  }
+
+  const authHeader = String(req.headers['authorization'] || '');
+  const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : '';
+  const headerToken = String(req.headers['x-cron-secret'] || '');
+  const provided = bearerToken || headerToken;
+
+  let valid = false;
+  try {
+    const expectedBuf = Buffer.from(cronSecret, 'utf8');
+    const providedBuf = Buffer.from(provided, 'utf8');
+    valid =
+      providedBuf.length === expectedBuf.length &&
+      timingSafeEqual(providedBuf, expectedBuf);
+  } catch {
+    valid = false;
+  }
+
+  if (!valid) {
+    res.status(401).json({ success: false, message: 'Unauthorized cron task execution' });
+    return false;
+  }
+  return true;
+}
+
+// --- cron-tasks ---
+interface TaskResult {
+  success: boolean;
+  task: string;
+  skipped?: boolean;
+  [key: string]: unknown;
+}
+
+interface RawUpstreamItem {
+  id?: number | string;
+  series_code?: string;
+  slug?: string;
+  title?: string;
+  vj?: string;
+  category_id?: string;
+  image?: string;
+  backdrop?: string;
+  playingurl?: string;
+  streamurl?: string;
+  description?: string;
+  is_series?: boolean;
+  timestamp?: string;
+}
+
+const CATEGORY_GENRE_MAP: Record<string, string[]> = {
+  '1': ['Action'],
+  '2': ['Horror'],
+  '5': ['Thriller', 'Mystery'],
+  '7': ['Fantasy', 'Adventure'],
+  '9': ['Comedy'],
+  '12': ['Crime', 'Mystery'],
+  '13': ['Adventure', 'Family'],
+  '14': ['Sci Fi'],
+  '15': ['Romance'],
+  '17': ['Drama'],
+  '18': ['Biography', 'Drama'],
+  '19': ['Thriller', 'Action'],
+  '20': ['Animation'],
+  '25': ['Drama'],
+  '26': ['Documentary'],
+};
+
+function inferYear(item: RawUpstreamItem): number {
+  if (item.timestamp) {
+    const y = parseInt(item.timestamp.slice(0, 4), 10);
+    if (!isNaN(y) && y >= 1990 && y <= new Date().getFullYear()) return y;
+  }
+  const titleMatch = item.title?.match(/\b(19\d{2}|20[0-2]\d)\b/);
+  if (titleMatch) return parseInt(titleMatch[1], 10);
+
+  const numId = Number(item.id);
+  if (!isNaN(numId)) {
+    if (numId >= 67000) return 2026;
+    if (numId >= 65000) return 2025;
+    if (numId >= 60000) return 2024;
+    if (numId >= 50000) return 2023;
+    if (numId >= 35000) return 2022;
+    if (numId >= 20000) return 2021;
+    if (numId >= 10000) return 2020;
+    return 2019;
+  }
+  return 2024;
+}
+
+function getServiceSupabase(): SupabaseClient | null {
+  try {
+    const rawUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '';
+    const supabaseUrl = rawUrl.replace(/\/+$/, '');
+    const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+    if (!supabaseUrl || !supabaseKey) return null;
+    return createClient(supabaseUrl, supabaseKey);
+  } catch {
+    return null;
+  }
+}
+
+async function runApprovePayments(supabase: SupabaseClient): Promise<TaskResult> {
+  const startedAt = new Date().toISOString();
+  const { data: pendingPayments, error } = await supabase
+    .from('payments')
+    .select('id, user_id, provider_transaction_id, amount, currency')
+    .eq('status', 'pending')
+    .order('created_at', { ascending: false })
+    .limit(50);
+
+  if (error) {
+    return { success: false, task: 'approve-payments', message: error.message };
+  }
+
+  let approved = 0;
+  let failed = 0;
+
+  for (const payment of pendingPayments || []) {
+    try {
+      const tx = await MarzPayClient.checkTransaction(payment.provider_transaction_id);
+      const nestedTx = (tx.data?.transaction as Record<string, unknown> | undefined) || undefined;
+      const txStatus = String(nestedTx?.status || tx.data?.status || tx.status || '').toLowerCase();
+
+      if (['completed', 'successful', 'success', 'paid', 'verified'].includes(txStatus)) {
+        const paidAmount = Number((nestedTx?.amount as number) || payment.amount);
+        await MarzPayClient.activateSubscription(supabase, {
+          userId: String(payment.user_id),
+          reference: String(payment.provider_transaction_id),
+          amount: paidAmount,
+          currency: String(payment.currency || 'UGX'),
+        });
+        approved++;
+      } else if (['failed', 'cancelled', 'canceled', 'expired'].includes(txStatus)) {
+        await supabase.from('payments').update({ status: 'failed' }).eq('id', payment.id);
+        failed++;
+      }
+    } catch {
+      // skip transient errors for individual transactions
+    }
+  }
+
+  if (approved > 0 || failed > 0) {
+    await supabase.from('api_sync_logs').insert({
+      task_name: 'approve-payments',
+      status: 'success',
+      records_processed: approved + failed,
+      started_at: startedAt,
+      completed_at: new Date().toISOString(),
+    });
+  }
+
+  return {
+    success: true,
+    task: 'approve-payments',
+    checked: (pendingPayments || []).length,
+    approved,
+    failed,
+  };
+}
+
+async function runExpireSubscriptions(supabase: SupabaseClient): Promise<TaskResult> {
+  const startedAt = new Date().toISOString();
+  const nowIso = new Date().toISOString();
+
+  const { count: checkedCount } = await supabase
+    .from('subscriptions')
+    .select('*', { count: 'exact', head: true })
+    .eq('status', 'active');
+
+  const { data: expiredRows, error } = await supabase
+    .from('subscriptions')
+    .update({ status: 'expired' })
+    .eq('status', 'active')
+    .lt('expires_at', nowIso)
+    .select('id');
+
+  if (error) {
+    return { success: false, task: 'expire-subscriptions', message: error.message };
+  }
+
+  const expiredCount = expiredRows?.length ?? 0;
+
+  if (expiredCount > 0) {
+    await supabase.from('api_sync_logs').insert({
+      task_name: 'expire-subscriptions',
+      status: 'success',
+      records_processed: expiredCount,
+      started_at: startedAt,
+      completed_at: new Date().toISOString(),
+    });
+  }
+
+  return {
+    success: true,
+    task: 'expire-subscriptions',
+    subscriptions_checked: checkedCount ?? 0,
+    subscriptions_expired: expiredCount,
+  };
+}
+
+async function runApproveComments(supabase: SupabaseClient): Promise<TaskResult> {
+  if (process.env.AUTO_APPROVE_COMMENTS !== 'true') {
+    return {
+      success: true,
+      task: 'approve-comments',
+      skipped: true,
+      comments_approved: 0,
+      message: 'Auto-approval disabled (set AUTO_APPROVE_COMMENTS=true to enable).',
+    };
+  }
+
+  const startedAt = new Date().toISOString();
+  const now = new Date().toISOString();
+  const { data: approvedRows, error } = await supabase
+    .from('comments')
+    .update({ status: 'approved', approved_at: now })
+    .eq('status', 'pending')
+    .select('id');
+
+  if (error) {
+    return { success: false, task: 'approve-comments', message: error.message };
+  }
+
+  const approvedCount = approvedRows?.length ?? 0;
+  if (approvedCount > 0) {
+    await supabase.from('api_sync_logs').insert({
+      task_name: 'approve-comments',
+      status: 'success',
+      records_processed: approvedCount,
+      started_at: startedAt,
+      completed_at: new Date().toISOString(),
+    });
+  }
+
+  return {
+    success: true,
+    task: 'approve-comments',
+    comments_approved: approvedCount,
+  };
+}
+
+async function runCheckApi(): Promise<TaskResult> {
+  const baseUrl = (process.env.MOVIE_API_BASE_URL || 'https://movie-api.shacks.tech').replace(/\/+$/, '');
+  let apiStatus = 'unknown';
+  let healthy = false;
+
+  try {
+    const probe = await fetch(`${baseUrl}/`, {
+      headers: { 'User-Agent': 'EliteMovie-HealthProbe/1.0' },
+      signal: AbortSignal.timeout(5000),
+    });
+    apiStatus = `HTTP ${probe.status}`;
+    healthy = probe.status < 500;
+  } catch (err: unknown) {
+    apiStatus = `Error: ${err instanceof Error ? err.message : 'timeout'}`;
+    healthy = false;
+  }
+
+  return {
+    success: true,
+    task: 'check-api',
+    external_api_status: apiStatus,
+    healthy,
+  };
+}
+
+async function runSyncMovies(supabase: SupabaseClient | null, force = false): Promise<TaskResult> {
+  if (!force && supabase) {
+    const { data: lastSync } = await supabase
+      .from('api_sync_logs')
+      .select('completed_at')
+      .eq('task_name', 'sync-movies')
+      .eq('status', 'success')
+      .order('completed_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (lastSync?.completed_at) {
+      const ageMs = Date.now() - new Date(lastSync.completed_at).getTime();
+      if (ageMs < 24 * 60 * 60 * 1000) {
+        return {
+          success: true,
+          task: 'sync-movies',
+          skipped: true,
+          message: 'Already synced within the last 24 hours.',
+        };
+      }
+    }
+  }
+
+  const startedAt = new Date().toISOString();
+  const baseUrl = (process.env.MOVIE_API_BASE_URL || 'https://movie-api.shacks.tech').replace(/\/+$/, '');
+  const apiKey = process.env.MOVIE_API_KEY;
+  const headers: Record<string, string> = { 'User-Agent': 'Mozilla/5.0 EliteWatch/1.0' };
+  if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
+
+  const collected: RawUpstreamItem[] = [];
+  for (const path of ['/movies', '/latest', '/series']) {
+    try {
+      const r = await fetch(`${baseUrl}${path}`, { headers, signal: AbortSignal.timeout(8000) });
+      if (r.ok) {
+        const json = await r.json();
+        const items: RawUpstreamItem[] = [
+          ...(Array.isArray(json) ? json : []),
+          ...(json.movies || []),
+          ...(json.latest || []),
+          ...(json.series || []).map((s: RawUpstreamItem) => ({ ...s, is_series: true })),
+        ];
+        collected.push(...items);
+      }
+    } catch {
+      // continue to next endpoint
+    }
+  }
+
+  const uniqueMap = new Map<string, RawUpstreamItem>();
+  for (const item of collected) {
+    const extId = String(item.id ?? item.series_code ?? item.slug ?? '');
+    if (extId && item.title) uniqueMap.set(extId, item);
+  }
+
+  let added = 0;
+  let totalInDb = uniqueMap.size;
+
+  if (supabase && uniqueMap.size > 0) {
+    const { count: beforeCount } = await supabase.from('movies').select('*', { count: 'exact', head: true });
+    const rows = Array.from(uniqueMap.entries()).map(([extId, raw]) => ({
+      external_movie_id: extId,
+      title: raw.title || 'Untitled',
+      description: raw.description || `Translated by ${raw.vj || 'EliteWatch VJ'}`,
+      poster_url: raw.image || '',
+      backdrop_url: raw.backdrop || raw.image || '',
+      release_year: inferYear(raw),
+      genre: (raw.category_id && CATEGORY_GENRE_MAP[String(raw.category_id)]) || ['Action'],
+      vj_name: raw.vj || 'VJ Junior',
+      stream_url: raw.playingurl || raw.streamurl || null,
+      type: raw.is_series ? 'series' : 'movie',
+      last_synced_at: new Date().toISOString(),
+    }));
+
+    await supabase.from('movies').upsert(rows, { onConflict: 'external_movie_id', ignoreDuplicates: false });
+
+    const { count: afterCount } = await supabase.from('movies').select('*', { count: 'exact', head: true });
+    totalInDb = afterCount ?? rows.length;
+    added = Math.max(0, totalInDb - (beforeCount ?? 0));
+
+    await supabase.from('api_sync_logs').insert({
+      task_name: 'sync-movies',
+      status: 'success',
+      records_processed: rows.length,
+      started_at: startedAt,
+      completed_at: new Date().toISOString(),
+    });
+  }
+
+  return {
+    success: true,
+    task: 'sync-movies',
+    records_processed: uniqueMap.size,
+    added,
+    total: totalInDb,
+  };
+}
 
 /**
  * Unified cron endpoint for 1-minute external scheduler pings (cron-job.org).

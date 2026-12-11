@@ -1,6 +1,7 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { Movie } from '../../lib/movie-api-types';
+import { startMovieDownload } from '../../lib/download';
 
 interface MovieCardProps {
   movie: Movie;
@@ -24,24 +25,10 @@ async function handleDownload(movie: Movie) {
     return;
   }
 
-  // Go through the authenticated allowlisted proxy and only record history
-  // after the file is confirmed reachable.
-  const safeName = `${movie.title.replace(/[^a-z0-9]/gi, '_')}_EliteWatch.mp4`;
-  const href = `/api/download?url=${encodeURIComponent(streamUrl)}&filename=${encodeURIComponent(safeName)}`;
   try {
-    const res = await fetch(href);
-    if (!res.ok) throw new Error('download failed');
-    const blob = await res.blob();
-    const objectUrl = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = objectUrl;
-    a.download = safeName;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    setTimeout(() => URL.revokeObjectURL(objectUrl), 10000);
-  } catch {
-    alert('Download failed — the file could not be fetched. Please try again.');
+    await startMovieDownload(streamUrl, movie.title);
+  } catch (err) {
+    alert(err instanceof Error ? err.message : 'Download failed — the file could not be fetched. Please try again.');
     return;
   }
 

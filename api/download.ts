@@ -25,7 +25,8 @@ function isAllowedHost(hostname: string): boolean {
  * Authenticated, allowlisted proxy — prevents open-proxy/SSRF abuse of Vercel bandwidth.
  */
 export default async function handler(req: VercelRequest, res: VercelResponse) {
-  if (req.method !== 'GET') {
+  const isHead = req.method === 'HEAD';
+  if (req.method !== 'GET' && !isHead) {
     return res.status(405).json({ success: false, message: 'Method not allowed' });
   }
 
@@ -67,13 +68,27 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(403).json({ success: false, message: 'Download host is not allowed.' });
   }
 
+  // Frontend hands us /stream/<id> URLs; the downloadable file lives at
+  // /download/<id> on the upstream.
+  if (/\/stream\//i.test(parsed.pathname)) {
+    parsed.pathname = parsed.pathname.replace(/\/stream\//i, '/download/');
+  }
+
   const safeFilename = rawName.replace(/[^a-zA-Z0-9._-]/g, '_') || 'EliteWatch_Movie.mp4';
+  const redirectMode = String(req.query.mode || '').toLowerCase() === 'redirect';
+  const incomingRange = String(req.headers.range || '');
 
   try {
+    const upstreamHeaders: Record<string, string> = {
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+      'Accept': 'video/mp4,video/*,*/*;q=0.8',
+      'Referer': `${parsed.protocol}//${parsed.hostname}/`,
+    };
+    if (incomingRange) upstreamHeaders['Range'] = incomingRange;
+
     const upstream = await fetch(parsed.toString(), {
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-      },
+      method: isHead ? 'HEAD' : 'GET',
+      headers: upstreamHeaders,
       redirect: 'follow',
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
@@ -92,6 +107,33 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     const contentType = upstream.headers.get('content-type') || 'video/mp4';
     const contentLength = upstream.headers.get('content-length');
+    const finalUrl = upstream.url || parsed.toString();
+
+    // Redirect mode: send the browser straight to the (allowlisted) upstream
+    // file so large movies download natively with resume support instead of
+    // being buffered through this function / a browser blob.
+    if (redirectMode) {
+      res.setHeader('Content-Disposition', `attachment; filename="${safeFilename}"`);
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Location', finalUrl);
+      return res.status(302).end();
+    }
+
+    // HEAD: headers only (used by the client to confirm reachability/auth).
+    if (isHead) {
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Content-Disposition', `attachment; filename="${safeFilename}"`);
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Accept-Ranges', upstream.headers.get('accept-ranges') || 'bytes');
+      if (contentLength) res.setHeader('Content-Length', contentLength);
+      return res.status(200).end();
+    }
+
+    // Pass through Range support for resumable proxy downloads.
+    const cr = upstream.headers.get('content-range');
+    if (cr) res.setHeader('Content-Range', cr);
+    const ar = upstream.headers.get('accept-ranges');
+    if (ar) res.setHeader('Accept-Ranges', ar);
     if (contentLength && Number(contentLength) > MAX_DOWNLOAD_BYTES) {
       return res.status(413).json({ success: false, message: 'File is too large to download through the app.' });
     }
@@ -99,6 +141,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     res.setHeader('Content-Type', contentType);
     res.setHeader('Content-Disposition', `attachment; filename="${safeFilename}"`);
     res.setHeader('Cache-Control', 'no-store');
+    if (upstream.status === 206) res.status(206);
     if (contentLength) {
       res.setHeader('Content-Length', contentLength);
     }

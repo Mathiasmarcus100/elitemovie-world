@@ -6,6 +6,7 @@ import { Movie } from '../lib/movie-api-types';
 import { VideoPlayer } from '../components/player/VideoPlayer';
 import { useAuth } from '../lib/auth';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
+import { startMovieDownload } from '../lib/download';
 
 export const MovieDetails: React.FC = () => {
   const { id } = useParams<{ id: string }>();
@@ -67,33 +68,13 @@ export const MovieDetails: React.FC = () => {
     }
 
     setDownloadMsg('Preparing download…');
-    const safeName = `${movie.title.replace(/[^a-z0-9]/gi, '_')}_EliteWatch.mp4`;
-    const downloadHref = `/api/download?url=${encodeURIComponent(movie.stream_url)}&filename=${encodeURIComponent(safeName)}`;
-
-    // Only record history AFTER the proxy confirms the file is reachable.
-    let ok = false;
     try {
-      const { data: sessionData } = isSupabaseConfigured() ? await supabase.auth.getSession() : { data: { session: null } };
-      const token = sessionData?.session?.access_token;
-      const res = await fetch(downloadHref, {
-        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-      });
-      ok = res.ok;
-      if (!res.ok) throw new Error('download failed');
-      const blob = await res.blob();
-      const objectUrl = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = objectUrl;
-      link.download = safeName;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      setTimeout(() => URL.revokeObjectURL(objectUrl), 10000);
-    } catch {
-      setDownloadMsg('⚠ Download failed — the file could not be fetched. Please try again or use Stream instead.');
+      await startMovieDownload(movie.stream_url, movie.title);
+    } catch (err) {
+      setDownloadMsg(`⚠ ${err instanceof Error ? err.message : 'Download failed — please try again or use Stream instead.'}`);
       return;
     }
-    if (!ok) return;
+    setDownloadMsg('Download started — check your downloads folder/notifications.');
 
     const dlItem = {
       id: `dl-${Date.now()}`,

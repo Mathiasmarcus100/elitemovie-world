@@ -13,6 +13,7 @@ import {
   Settings,
   Download,
 } from 'lucide-react';
+import { startMovieDownload } from '../../lib/download';
 
 interface VideoPlayerProps {
   streamUrl?: string;
@@ -223,19 +224,8 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
 
   const handleDownload = async () => {
     if (!streamUrl) return;
-    const safeName = `${title.replace(/[^a-z0-9]/gi, '_')}_EliteWatch.mp4`;
     try {
-      const res = await fetch(`/api/download?url=${encodeURIComponent(streamUrl)}&filename=${encodeURIComponent(safeName)}`);
-      if (!res.ok) throw new Error('download failed');
-      const blob = await res.blob();
-      const objectUrl = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = objectUrl;
-      a.download = safeName;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      setTimeout(() => URL.revokeObjectURL(objectUrl), 10000);
+      await startMovieDownload(streamUrl, title);
     } catch {
       setHasError(true);
     }

@@ -189,6 +189,48 @@ class MovieApiClient {
     };
   }
 
+
+  /**
+   * Legacy bundled-catalogue rows use old numeric stream IDs
+   * (e.g. https://movie-api.shacks.tech/stream/67875) which the upstream
+   * no longer serves. Live records now use sha- IDs
+   * (e.g. .../stream/sha-27796). If a locally-found movie has a legacy
+   * numeric stream URL, refresh it by title via the live search proxy.
+   */
+  private async refreshLegacyStream(movie: Movie): Promise<Movie> {
+    const legacy = !movie.stream_url || /\/stream\/\d+(?:[/?#]|$)/.test(movie.stream_url);
+    if (!legacy) return movie;
+    try {
+      const res = await fetch(`/api/movies?q=${encodeURIComponent(movie.title)}`, {
+        signal: AbortSignal.timeout(6000),
+      });
+      if (!res.ok) return movie;
+      const json = await res.json();
+      const rawList: RawCatalogMovie[] = Array.isArray(json.data) ? json.data : [];
+      const raw =
+        rawList.find(m => (m.title || '').toLowerCase() === movie.title.toLowerCase()) ||
+        rawList.find(m => (m.title || '').toLowerCase().includes(movie.title.toLowerCase())) ||
+        rawList[0];
+      if (!raw) return movie;
+      const mapped = mapRawToMovie(raw);
+      if (!mapped.stream_url || /\/stream\/\d+(?:[/?#]|$)/.test(mapped.stream_url)) return movie;
+      // Keep the existing route id/external id for link stability; refresh media fields.
+      return {
+        ...movie,
+        title: mapped.title,
+        description: mapped.description,
+        poster_url: mapped.poster_url,
+        backdrop_url: mapped.backdrop_url,
+        genre: mapped.genre,
+        vj_name: mapped.vj_name,
+        duration_minutes: mapped.duration_minutes,
+        stream_url: mapped.stream_url,
+      };
+    } catch {
+      return movie;
+    }
+  }
+
   /**
    * Fetch single movie details
    */
@@ -200,7 +242,7 @@ class MovieApiClient {
         m.id === `ew-${externalId}` ||
         m.id === `ug-${externalId}`
     );
-    if (found) return { success: true, data: found, source: 'live_api' };
+    if (found) return { success: true, data: await this.refreshLegacyStream(found), source: 'live_api' };
 
     // Dedicated details endpoint first (exact lookup), then search fallback.
     try {

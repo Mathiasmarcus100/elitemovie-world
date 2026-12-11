@@ -3,7 +3,7 @@ import { useAuth } from '../lib/auth';
 import { Link, useSearchParams } from 'react-router-dom';
 
 export const Profile: React.FC = () => {
-  const { user, subscription, logout, updateProfile, changePassword } = useAuth();
+  const { user, subscription, logout, updateProfile, changePassword, hasFreeAccess, freeForAll } = useAuth();
   const [searchParams] = useSearchParams();
   const initialTab = searchParams.get('tab') === 'password' ? 'password' : 'profile';
   const [tab, setTab] = useState<'profile' | 'password'>(initialTab);
@@ -96,9 +96,9 @@ export const Profile: React.FC = () => {
                 <span className="text-gray-300">{new Date(subscription.expires_at).toLocaleDateString()}</span>
               </div>
             )}
-            {user.free_access && (
+            {hasFreeAccess && (
               <div className="mt-2 p-2 rounded bg-green-500/10 border border-green-500/30 text-green-400 text-center text-[10px] font-bold">
-                🎁 Free Access Granted
+                {freeForAll && !user.free_access ? '🎁 Free Access — ON for everyone right now' : '🎁 Free Access Granted'}
               </div>
             )}
             <Link

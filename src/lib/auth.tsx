@@ -9,6 +9,12 @@ interface AuthContextType {
   unreadCount: number;
   loading: boolean;
   isAdmin: boolean;
+  /** Global admin toggle: free access for ALL signed-in users (site_settings.free_access_for_all). */
+  freeForAll: boolean;
+  /** Effective free access: per-user grant OR global free-for-all is ON. */
+  hasFreeAccess: boolean;
+  /** True when the user may watch now: admin, free access (per-user or global), or an active paid sub. */
+  hasActiveAccess: boolean;
   login: (emailOrUsername: string, pass: string, rememberMe?: boolean) => Promise<{ success: boolean; error?: string }>;
   register: (data: RegisterData) => Promise<{ success: boolean; error?: string }>;
   logout: () => Promise<void>;
@@ -89,9 +95,45 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [subscription, setSubscription] = useState<Subscription>(loadSubscription);
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [loading, setLoading] = useState(false);
+  const [freeForAll, setFreeForAll] = useState<boolean>(() => {
+    try { return localStorage.getItem('ew_free_for_all') === '1'; } catch { return false; }
+  });
   const [rememberMe, setRememberMe] = useState<boolean>(() => {
     try { return !sessionStorage.getItem('ew_user') || !!localStorage.getItem('ew_user'); } catch { return true; }
   });
+
+  // Load the global free-plan toggle (public-readable site_settings key).
+  // Refreshes on mount, focus, and realtime-style poll so flipping it in
+  // Admin applies to already-signed-in users without a forced logout.
+  useEffect(() => {
+    if (!isSupabaseConfigured()) return;
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const { data } = await supabase
+          .from('site_settings')
+          .select('setting_value')
+          .eq('setting_key', 'free_access_for_all')
+          .maybeSingle();
+        if (cancelled) return;
+        const val = data?.setting_value as { enabled?: unknown } | null;
+        const enabled = val?.enabled === true;
+        setFreeForAll(enabled);
+        try { localStorage.setItem('ew_free_for_all', enabled ? '1' : '0'); } catch { /* ignore */ }
+      } catch { /* keep last known value */ }
+    };
+    load();
+    const onVisible = () => { if (!document.hidden) load(); };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onVisible);
+    const timer = window.setInterval(load, 60000);
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onVisible);
+      window.clearInterval(timer);
+    };
+  }, []);
 
   // Load notifications on mount / user change (including Supabase broadcast)
   useEffect(() => {
@@ -540,6 +582,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       unreadCount,
       loading,
       isAdmin: user?.role === 'admin',
+      freeForAll,
+      hasFreeAccess: freeForAll || !!user?.free_access,
+      hasActiveAccess:
+        user?.role === 'admin' ||
+        freeForAll ||
+        !!user?.free_access ||
+        (subscription?.status === 'active' && new Date(subscription.expires_at).getTime() > Date.now()),
       login,
       register,
       logout,

@@ -7,6 +7,8 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
  * - sync-movies: runs the same upstream catalogue sync as the cron job (force).
  * - promote:     { targetId, role: 'admin'|'user' } updates profiles.role and admin_users.
  * - grant:       { targetId, plan } grants a free subscription (profiles.free_access + subscriptions row).
+ * - set-free-for-all: { enabled } flips site_settings.free_access_for_all (global free plan
+ *                     for every signed-in user; guests still must sign in).
  *
  * Runs with the Supabase service-role key on the server, so RLS cannot block
  * admin operations the way direct browser (anon) writes often are.
@@ -302,6 +304,29 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (sErr) return res.status(500).json({ success: false, message: `Access granted but subscription insert failed: ${sErr.message}` });
 
       return res.status(200).json({ success: true, action, targetId, plan, expires_at: expires.toISOString() });
+    }
+
+    if (action === 'set-free-for-all') {
+      const enabled = body.enabled === true;
+      const { error: sErr } = await supabase.from('site_settings').upsert(
+        {
+          setting_key: 'free_access_for_all',
+          setting_value: { enabled },
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'setting_key' }
+      );
+      if (sErr) {
+        return res.status(500).json({ success: false, message: `Failed to save free-for-all setting: ${sErr.message}` });
+      }
+      return res.status(200).json({
+        success: true,
+        action,
+        enabled,
+        message: enabled
+          ? 'Free plan is ON for all signed-in users.'
+          : 'Free plan for all is OFF. Users now need their own grant or a paid subscription.',
+      });
     }
 
     return res.status(400).json({ success: false, message: `Unknown action: ${action}` });

@@ -60,7 +60,7 @@ const PAYMENT_MARKETS = [
 ];
 
 export const Subscription: React.FC = () => {
-  const { subscription, setSubscription, user } = useAuth();
+  const { subscription, setSubscription, user, hasFreeAccess, freeForAll } = useAuth();
   const [initiating, setInitiating] = useState<string | null>(null);
   const [country, setCountry] = useState('UG');
   const [phoneNumber, setPhoneNumber] = useState(user?.phone || '');
@@ -368,9 +368,9 @@ export const Subscription: React.FC = () => {
             expires {new Date(subscription.expires_at).toLocaleDateString()}
           </div>
         )}
-        {user?.free_access && (
+        {hasFreeAccess && (
           <div className="inline-block px-4 py-2 bg-amber-500/10 border border-amber-500/40 rounded-full text-xs font-bold text-amber-300">
-            🎁 Free Access granted by Admin
+            {freeForAll && !user?.free_access ? '🎁 Free Access is ON for everyone right now' : '🎁 Free Access granted by Admin'}
           </div>
         )}
       </div>

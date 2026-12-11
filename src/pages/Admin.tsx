@@ -63,6 +63,13 @@ export const Admin: React.FC = () => {
   const [planPrices, setPlanPrices] = useState<Record<'daily' | 'weekly' | 'monthly', number>>(getStoredPlanPrices);
   const [priceSaveMsg, setPriceSaveMsg] = useState('');
 
+  // Global free plan (all signed-in users)
+  const [freeForAll, setFreeForAll] = useState<boolean>(() => {
+    try { return localStorage.getItem('ew_free_for_all') === '1'; } catch { return false; }
+  });
+  const [freeForAllSaving, setFreeForAllSaving] = useState(false);
+  const [freeForAllMsg, setFreeForAllMsg] = useState('');
+
   // Users & Payments
   const [usersList, setUsersList] = useState<UserProfile[]>([]);
   const [paymentsList, setPaymentsList] = useState<PaymentRecord[]>([]);
@@ -79,7 +86,7 @@ export const Admin: React.FC = () => {
       supabase
         .from('site_settings')
         .select('setting_key, setting_value')
-        .in('setting_key', ['subscription_plans_enabled', 'subscription_plan_prices'])
+        .in('setting_key', ['subscription_plans_enabled', 'subscription_plan_prices', 'free_access_for_all'])
         .then(({ data }) => {
           data?.forEach(row => {
             if (row.setting_key === 'subscription_plans_enabled' && row.setting_value) {
@@ -91,6 +98,11 @@ export const Admin: React.FC = () => {
               const val = { ...DEFAULT_PLAN_PRICES, ...(row.setting_value as Record<string, number>) };
               setPlanPrices(val);
               localStorage.setItem('ew_plan_prices', JSON.stringify(val));
+            }
+            if (row.setting_key === 'free_access_for_all') {
+              const enabled = (row.setting_value as { enabled?: unknown })?.enabled === true;
+              setFreeForAll(enabled);
+              try { localStorage.setItem('ew_free_for_all', enabled ? '1' : '0'); } catch { /* ignore */ }
             }
           });
         });
@@ -210,6 +222,25 @@ export const Admin: React.FC = () => {
     }
     setPriceSaveMsg('✓ Subscription fees updated!');
     setTimeout(() => setPriceSaveMsg(''), 3000);
+  };
+
+  const toggleFreeForAll = async () => {
+    const next = !freeForAll;
+    setFreeForAllSaving(true);
+    setFreeForAllMsg('');
+    try {
+      const result = await adminApi<{ enabled: boolean; message?: string }>({
+        action: 'set-free-for-all',
+        enabled: next,
+      });
+      setFreeForAll(result.enabled);
+      try { localStorage.setItem('ew_free_for_all', result.enabled ? '1' : '0'); } catch { /* ignore */ }
+      setFreeForAllMsg(`✓ ${result.message || (result.enabled ? 'Free plan ON for all signed-in users.' : 'Free plan for all is OFF.')}`);
+    } catch (err) {
+      setFreeForAllMsg(`⚠ Failed: ${err instanceof Error ? err.message : 'unknown error'}`);
+    } finally {
+      setFreeForAllSaving(false);
+    }
   };
 
   const sendNotification = () => {
@@ -672,6 +703,34 @@ export const Admin: React.FC = () => {
               Subscription Fees &amp; Plan Availability
             </h3>
             <p className="text-xs text-gray-400">Edit the fee (UGX) or toggle each plan on/off. Disabled plans won&apos;t be available to new subscribers.</p>
+
+            {/* Global free plan toggle */}
+            <div className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded border ${freeForAll ? 'bg-green-500/10 border-green-500/40' : 'bg-[#010318] border-gray-800'}`}>
+              <div className="flex-1">
+                <p className="text-sm font-bold text-white flex items-center gap-2">
+                  <Gift className="w-4 h-4 text-green-400" />
+                  Free Plan for ALL Users
+                </p>
+                <p className="text-xs text-gray-400 mt-1">
+                  {freeForAll
+                    ? 'ON — every signed-in user has free access right now, even without a paid subscription. Guests must still sign in.'
+                    : 'OFF — users need their own free grant (Users tab) or a paid subscription to watch.'}
+                </p>
+                {freeForAllMsg && (
+                  <p className={`text-xs mt-2 font-semibold ${freeForAllMsg.startsWith('✓') ? 'text-green-400' : 'text-red-400'}`}>
+                    {freeForAllMsg}
+                  </p>
+                )}
+              </div>
+              <button
+                onClick={toggleFreeForAll}
+                disabled={freeForAllSaving}
+                className={`flex items-center gap-1 text-xs font-bold px-4 py-2 rounded transition-colors self-start sm:self-center disabled:opacity-50 ${freeForAll ? 'bg-green-600 text-white' : 'bg-gray-700 text-gray-300'}`}
+              >
+                {freeForAll ? <ToggleRight className="w-5 h-5" /> : <ToggleLeft className="w-5 h-5" />}
+                {freeForAllSaving ? 'Saving…' : freeForAll ? 'Free ON for all' : 'Free OFF'}
+              </button>
+            </div>
 
             {(['daily', 'weekly', 'monthly'] as const).map(plan => (
               <div key={plan} className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 bg-[#010318] rounded border border-gray-800">

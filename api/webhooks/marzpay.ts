@@ -51,13 +51,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(400).json({ success: false, message: 'Missing transaction reference' });
   }
 
-  const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
+  const supabaseUrl = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').replace(/\/+$/, '');
   const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!supabaseUrl || !supabaseKey) {
     return res.status(200).json({ success: true, message: 'Webhook received (no DB configured)' });
   }
 
-  const supabase = createClient(supabaseUrl, supabaseKey);
+  let supabase: ReturnType<typeof createClient>;
+  try { supabase = createClient(supabaseUrl, supabaseKey); } catch {
+    return res.status(500).json({ success: false, message: 'DB client init failed' });
+  }
   const isSuccess = ['completed', 'successful', 'success', 'paid', 'verified'].includes(status);
 
   if (isSuccess) {

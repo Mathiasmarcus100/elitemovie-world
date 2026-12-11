@@ -25,9 +25,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(400).json({ success: false, message: 'Transaction reference is required.' });
   }
 
-  const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
+  const supabaseUrl = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').replace(/\/+$/, '');
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  const supabase = supabaseUrl && serviceKey ? createClient(supabaseUrl, serviceKey) : null;
+  let supabase: ReturnType<typeof createClient> | null = null;
+  try { if (supabaseUrl && serviceKey) supabase = createClient(supabaseUrl, serviceKey); } catch { supabase = null; }
 
   if (!supabase) {
     return res.status(500).json({ success: false, verified: false, message: 'Supabase service role is not configured.' });

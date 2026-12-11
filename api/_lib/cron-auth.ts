@@ -17,11 +17,16 @@ export function requireCronAuth(req: VercelRequest, res: VercelResponse): boolea
   const headerToken = String(req.headers['x-cron-secret'] || '');
   const provided = bearerToken || headerToken;
 
-  const expectedBuf = Buffer.from(cronSecret, 'utf8');
-  const providedBuf = Buffer.from(provided, 'utf8');
-  const valid =
-    providedBuf.length === expectedBuf.length &&
-    timingSafeEqual(providedBuf, expectedBuf);
+  let valid = false;
+  try {
+    const expectedBuf = Buffer.from(cronSecret, 'utf8');
+    const providedBuf = Buffer.from(provided, 'utf8');
+    valid =
+      providedBuf.length === expectedBuf.length &&
+      timingSafeEqual(providedBuf, expectedBuf);
+  } catch {
+    valid = false;
+  }
 
   if (!valid) {
     res.status(401).json({ success: false, message: 'Unauthorized cron task execution' });

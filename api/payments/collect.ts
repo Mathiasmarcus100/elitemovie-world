@@ -25,9 +25,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     });
   }
 
-  const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
+  const supabaseUrl = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').replace(/\/+$/, '');
   const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  const supabase = supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null;
+  let supabase: ReturnType<typeof createClient> | null = null;
+  try { if (supabaseUrl && supabaseKey) supabase = createClient(supabaseUrl, supabaseKey); } catch { supabase = null; }
 
   // Require a valid caller session and bind the payment to that user.
   // This prevents prompt-spamming strangers or creating rows for other users.

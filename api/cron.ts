@@ -17,6 +17,11 @@ import {
  * - Every 24 hours: sync-movies (throttled via api_sync_logs)
  * Optional query params: ?task=<name> to run a single task, ?force=true to bypass throttling.
  */
+function noopTask(name: string): TaskResult { return { success: true, task: name, skipped: true }; }
+async function safeRun(name: string, fn: () => Promise<TaskResult>): Promise<TaskResult> {
+  try { return await fn(); } catch { return { success: false, task: name, error: 'task crashed' }; }
+}
+
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (!requireCronAuth(req, res)) return;
 
@@ -36,19 +41,19 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     let result: TaskResult;
     switch (taskParam) {
       case 'approve-payments':
-        result = await runApprovePayments(supabase);
+        result = await safeRun('approve-payments', () => runApprovePayments(supabase));
         break;
       case 'expire-subscriptions':
-        result = await runExpireSubscriptions(supabase);
+        result = await safeRun('expire-subscriptions', () => runExpireSubscriptions(supabase));
         break;
       case 'approve-comments':
-        result = await runApproveComments(supabase);
+        result = await safeRun('approve-comments', () => runApproveComments(supabase));
         break;
       case 'check-api':
-        result = await runCheckApi();
+        result = await safeRun('check-api', () => runCheckApi());
         break;
       case 'sync-movies':
-        result = await runSyncMovies(supabase, force);
+        result = await safeRun('sync-movies', () => runSyncMovies(supabase, force));
         break;
       default:
         return res.status(400).json({ success: false, message: `Unknown task: ${taskParam}` });
@@ -60,13 +65,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const shouldCheckApi = force || minute % 15 === 0;
 
   const [payments, subscriptions, comments, apiHealth, movies] = await Promise.all([
-    runApprovePayments(supabase),
-    runExpireSubscriptions(supabase),
-    runApproveComments(supabase),
+    safeRun('approve-payments', () => runApprovePayments(supabase)),
+    safeRun('expire-subscriptions', () => runExpireSubscriptions(supabase)),
+    safeRun('approve-comments', () => runApproveComments(supabase)),
     shouldCheckApi
-      ? runCheckApi()
+      ? safeRun('check-api', () => runCheckApi())
       : Promise.resolve<TaskResult>({ success: true, task: 'check-api', skipped: true }),
-    runSyncMovies(supabase, force),
+    safeRun('sync-movies', () => runSyncMovies(supabase, force)),
   ]);
 
   const results = [payments, subscriptions, comments, apiHealth, movies];

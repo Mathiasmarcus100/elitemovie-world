@@ -254,6 +254,17 @@ export const Admin: React.FC = () => {
     setGrantUserId('');
   };
 
+  /** A user counts as free-granted if the flag is set OR they hold an
+   *  active free plan (amount 0 / admin-granted). The flag alone can drift
+   *  (subscriptions granted before the flag existed, local registry stale),
+   *  which previously hid the Dis-grant button entirely. */
+  const hasFreeGrant = (u: UserProfile) => {
+    const anyU = u as UserProfile & { active_amount?: number | null; active_granted_by_admin?: boolean };
+    if (u.free_access) return true;
+    if (u.active_plan && u.active_plan !== 'free') return false;
+    return !!(anyU.active_granted_by_admin || anyU.active_amount === 0);
+  };
+
   const revokeFreeAccess = async (target: UserProfile) => {
     if (!window.confirm(`Revoke free access from ${target.username}? They will keep browsing the catalogue but Play & Download will lock again.`)) return;
     try {
@@ -269,6 +280,8 @@ export const Admin: React.FC = () => {
     } catch { /* ignore */ }
     if (grantUserId === target.id) setGrantUserId('');
     setGrantMsg(`✓ Free access revoked from ${target.username}. They can browse but cannot play/download.`);
+    // Re-sync from the DB so the row reflects the server truth (flag + subs)
+    loadUsers();
   };
 
   const togglePromoteAdmin = async (target: UserProfile) => {
@@ -551,7 +564,7 @@ export const Admin: React.FC = () => {
                           </span>
                         </td>
                         <td className="py-2.5 pr-3">
-                          {u.free_access ? (
+                          {hasFreeGrant(u) ? (
                             <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-500/20 text-amber-300">Free VIP</span>
                           ) : u.active_plan && u.active_plan !== 'free' ? (
                             <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-green-500/20 text-green-300 uppercase">
@@ -568,7 +581,7 @@ export const Admin: React.FC = () => {
                           >
                             Select
                           </button>
-                          {u.free_access && (
+                          {hasFreeGrant(u) && u.role !== 'admin' && (
                             <button
                               onClick={() => revokeFreeAccess(u)}
                               className="px-2 py-1 rounded bg-red-600/80 hover:bg-red-500 text-white text-[10px] font-bold"
@@ -616,7 +629,7 @@ export const Admin: React.FC = () => {
                 <option value="">— Choose a user —</option>
                 {usersList.map(u => (
                   <option key={u.id} value={u.id}>
-                    {u.username}{(u as any).email ? ` · ${(u as any).email}` : ''}{u.free_access ? ' · Free VIP' : ''} ({u.id.slice(0, 8)}…)
+                    {u.username}{(u as any).email ? ` · ${(u as any).email}` : ''}{hasFreeGrant(u) ? ' · Free VIP' : ''} ({u.id.slice(0, 8)}…)
                   </option>
                 ))}
               </select>
@@ -669,7 +682,7 @@ export const Admin: React.FC = () => {
                 <Gift className="w-3.5 h-3.5" />
                 Grant Free Access
               </button>
-              {grantUserId && usersList.find(u => u.id === grantUserId)?.free_access && (
+              {grantUserId && (() => { const t = usersList.find(u => u.id === grantUserId); return t ? hasFreeGrant(t) && t.role !== 'admin' : false; })() && (
                 <button
                   onClick={() => {
                     const t = usersList.find(u => u.id === grantUserId);

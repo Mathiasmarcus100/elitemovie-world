@@ -334,8 +334,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         .from('subscriptions')
         .update({ status: 'cancelled' })
         .eq('user_id', targetId)
-        .eq('granted_by_admin', true)
-        .eq('status', 'active');
+        .eq('status', 'active')
+        .eq('amount', 0);
       if (sErr) return res.status(500).json({ success: false, message: `Profile updated but subscription cancel failed: ${sErr.message}` });
 
       return res.status(200).json({ success: true, action, targetId, username: target.username, message: 'Free access revoked.' });

@@ -150,6 +150,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         return {
           ...p,
           active_plan: sub ? String(sub.plan) : 'free',
+          active_amount: sub ? Number(sub.amount ?? -1) : null,
+          active_granted_by_admin: sub ? !!sub.granted_by_admin : false,
           subscription_expires_at: sub ? String(sub.expires_at) : null,
         };
       });

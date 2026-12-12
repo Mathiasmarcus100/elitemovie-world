@@ -128,7 +128,7 @@ class MovieApiClient {
     // this device eventually holds the WHOLE catalogue, not just page 1.
     // Additive only — nothing here can shrink the catalogue.
     (async () => {
-      const PAGE = 2000;
+      const PAGE = 1000; // server caps each response at 1000 rows — larger pages would skip ranges
       for (let page = 2; page <= 30; page++) {
         try {
           const r = await fetch(`/api/movies?source=cache&limit=${PAGE}&page=${page}`, { signal: AbortSignal.timeout(20000) });

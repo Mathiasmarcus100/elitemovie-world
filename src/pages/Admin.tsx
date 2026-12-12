@@ -578,15 +578,42 @@ export const Admin: React.FC = () => {
               <Gift className="w-4 h-4 text-amber-400" />
               Grant Free Subscription
             </h3>
-            <p className="text-xs text-gray-400">Select a user above or enter their User ID to grant free VIP access.</p>
+            <p className="text-xs text-gray-400">Pick the user from the list below, or tap <span className="text-amber-400 font-semibold">Select</span> next to them in the users table above.</p>
 
-            <input
-              type="text"
-              value={grantUserId}
-              onChange={e => setGrantUserId(e.target.value)}
-              placeholder="User ID (click Select above)"
-              className="w-full bg-[#010318] text-white text-sm rounded p-3 border border-gray-700 focus:outline-none focus:border-green-500"
-            />
+            <div>
+              <label className="text-xs text-gray-400 mb-1 block">User to Grant</label>
+              <select
+                value={grantUserId}
+                onChange={e => setGrantUserId(e.target.value)}
+                className="w-full bg-[#010318] text-white text-sm rounded p-3 border border-gray-700 focus:outline-none focus:border-green-500"
+              >
+                <option value="">— Choose a user —</option>
+                {usersList.map(u => (
+                  <option key={u.id} value={u.id}>
+                    {u.username}{(u as any).email ? ` · ${(u as any).email}` : ''}{u.free_access ? ' · Free VIP' : ''} ({u.id.slice(0, 8)}…)
+                  </option>
+                ))}
+              </select>
+              {usersList.length === 0 && !loadingUsers && (
+                <p className="text-[11px] text-gray-500 mt-1">No users loaded yet — tap <button type="button" onClick={loadUsers} className="underline text-amber-400">Refresh</button> above, or paste a User ID below.</p>
+              )}
+              <input
+                type="text"
+                value={grantUserId}
+                onChange={e => setGrantUserId(e.target.value)}
+                placeholder="…or paste a User ID manually"
+                className="w-full mt-2 bg-[#010318] text-gray-300 text-xs rounded p-2.5 border border-gray-800 focus:outline-none focus:border-green-500"
+              />
+              {grantUserId && (() => {
+                const picked = usersList.find(u => u.id === grantUserId);
+                return (
+                  <p className="text-[11px] mt-1.5 text-gray-400">
+                    Selected: <span className="text-white font-semibold">{picked ? `${picked.username}${(picked as any).email ? ` (${(picked as any).email})` : ''}` : 'manual ID'}</span>
+                    <span className="font-mono text-gray-500 break-all"> · {grantUserId}</span>
+                  </p>
+                );
+              })()}
+            </div>
 
             <div>
               <label className="text-xs text-gray-400 mb-1 block">Plan to Grant</label>

@@ -254,6 +254,23 @@ export const Admin: React.FC = () => {
     setGrantUserId('');
   };
 
+  const revokeFreeAccess = async (target: UserProfile) => {
+    if (!window.confirm(`Revoke free access from ${target.username}? They will keep browsing the catalogue but Play & Download will lock again.`)) return;
+    try {
+      await adminApi({ action: 'revoke', targetId: target.id });
+    } catch (err) {
+      setGrantMsg(`⚠ Revoke failed: ${err instanceof Error ? err.message : 'unknown error'}`);
+      return;
+    }
+    setUsersList(prev => prev.map(u => (u.id === target.id ? { ...u, free_access: false } : u)));
+    try {
+      const reg: UserProfile[] = JSON.parse(localStorage.getItem('ew_users_registry') || '[]');
+      localStorage.setItem('ew_users_registry', JSON.stringify(reg.map(u => (u.id === target.id ? { ...u, free_access: false } : u))));
+    } catch { /* ignore */ }
+    if (grantUserId === target.id) setGrantUserId('');
+    setGrantMsg(`✓ Free access revoked from ${target.username}. They can browse but cannot play/download.`);
+  };
+
   const togglePromoteAdmin = async (target: UserProfile) => {
     const newRole = target.role === 'admin' ? 'user' : 'admin';
     try {
@@ -551,6 +568,15 @@ export const Admin: React.FC = () => {
                           >
                             Select
                           </button>
+                          {u.free_access && (
+                            <button
+                              onClick={() => revokeFreeAccess(u)}
+                              className="px-2 py-1 rounded bg-red-600/80 hover:bg-red-500 text-white text-[10px] font-bold"
+                              title="Remove the free grant from this user"
+                            >
+                              Dis-grant
+                            </button>
+                          )}
                           <button
                             onClick={() => { setNotifTarget('individual'); setNotifUserId(u.id); setActiveTab('notifications'); }}
                             className="px-2 py-1 rounded bg-blue-600/80 hover:bg-blue-500 text-white text-[10px] font-bold"
@@ -635,13 +661,26 @@ export const Admin: React.FC = () => {
               </div>
             )}
 
-            <button
-              onClick={grantFreeSubscription}
-              className="flex items-center gap-2 px-5 py-2.5 bg-amber-600 hover:bg-amber-500 text-white font-bold text-xs rounded transition-colors"
-            >
-              <Gift className="w-3.5 h-3.5" />
-              Grant Free Access
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                onClick={grantFreeSubscription}
+                className="flex items-center gap-2 px-5 py-2.5 bg-amber-600 hover:bg-amber-500 text-white font-bold text-xs rounded transition-colors"
+              >
+                <Gift className="w-3.5 h-3.5" />
+                Grant Free Access
+              </button>
+              {grantUserId && usersList.find(u => u.id === grantUserId)?.free_access && (
+                <button
+                  onClick={() => {
+                    const t = usersList.find(u => u.id === grantUserId);
+                    if (t) revokeFreeAccess(t);
+                  }}
+                  className="flex items-center gap-2 px-5 py-2.5 bg-red-600 hover:bg-red-500 text-white font-bold text-xs rounded transition-colors"
+                >
+                  ✕ Remove Free Access (Dis-grant)
+                </button>
+              )}
+            </div>
           </div>
 
           {paymentsList.length > 0 && (

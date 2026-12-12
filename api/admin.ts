@@ -7,6 +7,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
  * - sync-movies: runs the same upstream catalogue sync as the cron job (force).
  * - promote:     { targetId, role: 'admin'|'user' } updates profiles.role and admin_users.
  * - grant:       { targetId, plan } grants a free subscription (profiles.free_access + subscriptions row).
+ * - revoke:      { targetId } removes a free grant (free_access=false + cancels granted subs).
  *                     for every signed-in user; guests still must sign in).
  * - set-plan-prices:  { prices: {daily,weekly,monthly} } upserts subscription_plan_prices
  *                     (goes through service role so browser RLS can't block it).
@@ -306,6 +307,38 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (sErr) return res.status(500).json({ success: false, message: `Access granted but subscription insert failed: ${sErr.message}` });
 
       return res.status(200).json({ success: true, action, targetId, plan, expires_at: expires.toISOString() });
+    }
+
+    if (action === 'revoke') {
+      const targetId = String(body.targetId || '').trim();
+      if (!targetId) {
+        return res.status(400).json({ success: false, message: 'targetId is required.' });
+      }
+      const { data: target, error: tErr } = await supabase
+        .from('profiles').select('id, username, role').eq('id', targetId).maybeSingle();
+      if (tErr) return res.status(500).json({ success: false, message: tErr.message });
+      if (!target) return res.status(404).json({ success: false, message: 'Target user not found.' });
+      if (target.role === 'admin') {
+        return res.status(400).json({ success: false, message: 'Admins always have access — demote them first if needed.' });
+      }
+      // Remove the free flag and cancel admin-granted (amount=0) subscriptions.
+      // Paid subscriptions are NOT touched. The user keeps browsing the
+      // catalogue; Play + Download lock again immediately.
+      const { error: pErr } = await supabase
+        .from('profiles')
+        .update({ free_access: false, free_access_granted_at: null })
+        .eq('id', targetId);
+      if (pErr) return res.status(500).json({ success: false, message: `Failed to update profile: ${pErr.message}` });
+
+      const { error: sErr } = await supabase
+        .from('subscriptions')
+        .update({ status: 'cancelled' })
+        .eq('user_id', targetId)
+        .eq('granted_by_admin', true)
+        .eq('status', 'active');
+      if (sErr) return res.status(500).json({ success: false, message: `Profile updated but subscription cancel failed: ${sErr.message}` });
+
+      return res.status(200).json({ success: true, action, targetId, username: target.username, message: 'Free access revoked.' });
     }
 
     if (action === 'set-plan-prices' || action === 'set-plan-status') {

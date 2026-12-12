@@ -577,18 +577,29 @@ async function runSyncMovies(supabase: SupabaseClient | null, force = false): Pr
   // 100-300 fresh each). Single letters are ~useless except q/x/z.
   const numSeeds: string[] = [];
   for (let n = 10; n <= 99; n++) numSeeds.push(String(n));
+  // Three-digit numbers also unlock fresh slices (measured 2026-12-12:
+  // '100'/'150'/'200' each 190-250 titles unseen by the empty query).
+  const num3Seeds: string[] = [];
+  for (let n = 100; n <= 300; n += 10) num3Seeds.push(String(n));
   const SEEDS = [
     '', 'q', 'x', 'z',
+    '1965', '1970', '1975', '1980', '1985', '1990',
     '1995', '1998', '1999', '2000', '2005', '2010', '2015',
-    '2019', '2020', '2021', '2022', '2023', '2024', '2025', '2026',
+    '2019', '2020', '2021', '2022', '2023', '2024', '2025', '2026', '2027',
     'the', 'and', 'of', 'in', 'to', 'is', 'was', 'for', 'on', 'with',
+    'One', 'Two', 'Three', 'Seven',
+    'Season', 'Part', 'Chapter',
     'Man', 'Woman', 'Girl', 'Boy', 'King', 'Queen', 'War', 'Heart', 'Love',
     'Night', 'Death', 'Blood', 'Dark', 'City', 'Lost', 'Secret', 'Home',
     'Family', 'Journey', 'Mission', 'Escape', 'Battle', 'Army', 'Police',
     'Action', 'Horror', 'Romance', 'Thriller', 'Comedy', 'Crime',
+    'Ghost', 'Magic', 'Dragon', 'Robot', 'Alien', 'Vampire', 'Zombie',
+    'Witch', 'Warrior', 'Detective', 'Prince', 'Princess', 'Soldier',
+    'Indian', 'Nigerian', 'Nollywood', 'Bollywood', 'Korean', 'Chinese',
     'Vj Junior', 'Vj Emmy', 'Vj Ice P', 'Vj Nelly', 'Vj Ulio', 'Vj Soul',
     'Vj Jingo', 'Vj Uncle', 'Vj Kriss', 'Vj Mosco', 'Vj Mark',
     ...numSeeds,
+    ...num3Seeds,
   ];
   // Per-minute slice mode: cron-job.org hits /api/cron every minute, so
   // each (non-force) run processes the NEXT slice of seeds instead of

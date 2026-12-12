@@ -57,10 +57,11 @@ export async function startMovieDownload(streamUrl: string, title: string): Prom
   if (!headRes.ok) throw new Error('Download failed — the file could not be reached. Please try again.');
 
   // Native browser download: plain anchor to the redirect endpoint.
-  // (The Authorization header was already proven valid by the HEAD above;
-  // the server also accepts the session cookie fallback.)
+  // The HEAD preflight proved the session and returned a short-lived signed
+  // ticket; the anchor presents it (anchors cannot send Authorization).
+  const ticket = headRes.headers.get('x-download-ticket');
   const a = document.createElement('a');
-  a.href = href;
+  a.href = ticket ? `${href}&ticket=${encodeURIComponent(ticket)}` : href;
   a.download = safeName;
   a.rel = 'noopener';
   document.body.appendChild(a);

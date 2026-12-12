@@ -1,5 +1,6 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { createClient } from '@supabase/supabase-js';
+import { createHmac, timingSafeEqual } from 'crypto';
 
 const MAX_DOWNLOAD_BYTES = 2 * 1024 * 1024 * 1024; // 2 GiB hard cap
 const FETCH_TIMEOUT_MS = 30000;
@@ -20,6 +21,42 @@ function isAllowedHost(hostname: string): boolean {
   return allowedHosts().some(allowed => host === allowed || host.endsWith(`.${allowed}`));
 }
 
+// ---- Short-lived signed download tickets ------------------------------------
+// The client proves its Supabase session via the Authorization header on a
+// HEAD preflight; the server then issues an HMAC ticket bound to that user +
+// file, valid 10 minutes. The browser's native download (plain anchor, no
+// headers possible) presents the ticket instead. Tickets cannot be forged
+// without the server secret and expire quickly.
+const TICKET_TTL_MS = 10 * 60 * 1000;
+
+function ticketSecret(): string {
+  return process.env.DOWNLOAD_TICKET_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.CRON_SECRET || 'elitemovie-download-ticket-secret';
+}
+
+function signTicket(payloadB64: string): string {
+  return createHmac('sha256', ticketSecret()).update(payloadB64).digest('base64url');
+}
+
+function mintTicket(uid: string, url: string, filename: string): string {
+  const payload = { uid, url, filename, exp: Date.now() + TICKET_TTL_MS };
+  const payloadB64 = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  return `${payloadB64}.${signTicket(payloadB64)}`;
+}
+
+function verifyTicket(ticket: string): { uid: string; url: string; filename: string } | null {
+  try {
+    const [payloadB64, sig] = ticket.split('.');
+    if (!payloadB64 || !sig) return null;
+    const expected = signTicket(payloadB64);
+    const a = Buffer.from(sig); const b = Buffer.from(expected);
+    if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
+    const payload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
+    if (!payload || typeof payload.exp !== 'number' || payload.exp < Date.now()) return null;
+    if (!payload.uid || !payload.url) return null;
+    return { uid: String(payload.uid), url: String(payload.url), filename: String(payload.filename || '') };
+  } catch { return null; }
+}
+
 /**
  * GET /api/download?url=&filename=
  * Authenticated, allowlisted proxy — prevents open-proxy/SSRF abuse of Vercel bandwidth.
@@ -30,29 +67,43 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(405).json({ success: false, message: 'Method not allowed' });
   }
 
-  // Require a valid Supabase session (same pattern as GET /api/users).
-  const authHeader = String(req.headers.authorization || '');
-  const cookieToken = String((req.headers.cookie || '').match(/(?:^|;\s*)sb-[^=]+-auth-token=([^;]+)/)?.[1] || '');
-  const token = authHeader.replace(/^Bearer\s+/i, '').trim() || decodeURIComponent(cookieToken);
   const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
   const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
   const supabaseAnonKey = process.env.VITE_SUPABASE_ANON_KEY;
-
-  if (!token || !supabaseUrl || !(supabaseServiceKey || supabaseAnonKey)) {
+  if (!supabaseUrl || !(supabaseServiceKey || supabaseAnonKey)) {
     return res.status(401).json({ success: false, message: 'Login required to download.' });
   }
-  const authClient = createClient(supabaseUrl, supabaseServiceKey || supabaseAnonKey as string);
-  const { data: callerData, error: callerError } = await authClient.auth.getUser(token);
-  if (callerError || !callerData?.user) {
-    return res.status(401).json({ success: false, message: 'Invalid or expired session.' });
-  }
-
-  // Access check: admin, per-user free grant, global free-for-all ON, or an
-  // active paid subscription. Downloads stay blocked when free plan is OFF.
   const service = supabaseServiceKey
     ? createClient(supabaseUrl, supabaseServiceKey)
-    : authClient;
-  const uid = callerData.user.id;
+    : createClient(supabaseUrl, supabaseAnonKey as string);
+
+  // Auth path A: Authorization header (client HEAD preflight / fetch).
+  // Auth path B: signed ticket query param (browser native download anchor).
+  const authHeader = String(req.headers.authorization || '');
+  const cookieToken = String((req.headers.cookie || '').match(/(?:^|;\s*)sb-[^=]+-auth-token=([^;]+)/)?.[1] || '');
+  const token = authHeader.replace(/^Bearer\s+/i, '').trim() || decodeURIComponent(cookieToken);
+  const ticketParam = String(req.query.ticket || '');
+
+  let uid: string | null = null;
+  let ticketBoundUrl = '';
+  let ticketBoundName = '';
+  if (token) {
+    const { data: callerData, error: callerError } = await service.auth.getUser(token);
+    if (callerError || !callerData?.user) {
+      return res.status(401).json({ success: false, message: 'Invalid or expired session.' });
+    }
+    uid = callerData.user.id;
+  } else if (ticketParam) {
+    const verified = verifyTicket(ticketParam);
+    if (!verified) {
+      return res.status(401).json({ success: false, message: 'Download pass expired. Tap Download again.' });
+    }
+    uid = verified.uid;
+    ticketBoundUrl = verified.url;
+    ticketBoundName = verified.filename;
+  } else {
+    return res.status(401).json({ success: false, message: 'Login required to download.' });
+  }
   const [{ data: profile }, { data: freeAllRow }, { data: activeSub }] = await Promise.all([
     service.from('profiles').select('role, free_access').eq('id', uid).maybeSingle(),
     service.from('site_settings').select('setting_value').eq('setting_key', 'free_access_for_all').maybeSingle(),
@@ -77,8 +128,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(403).json({ success: false, message: 'Download needs an active plan. Free plan for all is OFF.' });
   }
 
-  const rawUrl = String(req.query.url || '').trim();
-  const rawName = String(req.query.filename || 'EliteWatch_Movie.mp4').trim();
+  // Ticket-authenticated requests must match what the ticket was minted for.
+  const rawUrl = (ticketBoundUrl || String(req.query.url || '')).trim();
+  const rawName = (ticketBoundName || String(req.query.filename || 'EliteWatch_Movie.mp4')).trim();
 
   if (!rawUrl) {
     return res.status(400).json({ success: false, message: 'Missing download url' });
@@ -149,8 +201,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       return res.status(302).end();
     }
 
-    // HEAD: headers only (used by the client to confirm reachability/auth).
+    // HEAD: headers only (client preflight). Also mint the download ticket
+    // so the subsequent native browser download can authenticate.
     if (isHead) {
+      res.setHeader('X-Download-Ticket', mintTicket(uid, rawUrl, safeFilename));
       res.setHeader('Content-Type', contentType);
       res.setHeader('Content-Disposition', `attachment; filename="${safeFilename}"`);
       res.setHeader('Cache-Control', 'no-store');

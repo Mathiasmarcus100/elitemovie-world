@@ -51,6 +51,9 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   const [playbackRate, setPlaybackRate] = useState(1);
   const [showSpeedMenu, setShowSpeedMenu] = useState(false);
   const [rotated, setRotated] = useState(false);
+  const [isBuffering, setIsBuffering] = useState(false);
+  const [bufferedPct, setBufferedPct] = useState(0);
+  const stallTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const isAuthorizedStream = !!streamUrl;
 
@@ -89,6 +92,24 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       if (onProgressRef.current) onProgressRef.current(Math.floor(video.currentTime), Math.floor(video.duration || 0));
     };
     const handleEnded = () => setIsPlaying(false);
+    // Buffering visibility: show spinner on waiting/stalled, hide once the
+    // player has enough ahead. Also track buffered % for the timeline hint.
+    const handleWaiting = () => { setIsBuffering(true); if (stallTimer.current) clearTimeout(stallTimer.current); };
+    const handleStalled = () => { setIsBuffering(true); };
+    const handleCanPlay = () => {
+      setIsBuffering(false);
+      if (stallTimer.current) clearTimeout(stallTimer.current);
+      stallTimer.current = setTimeout(() => setIsBuffering(false), 400);
+    };
+    const handleProgress = () => {
+      try {
+        const v = videoRef.current;
+        if (v && v.duration > 0 && v.buffered.length > 0) {
+          const end = v.buffered.end(v.buffered.length - 1);
+          setBufferedPct(Math.min(100, Math.round((end / v.duration) * 100)));
+        }
+      } catch { /* ignore */ }
+    };
     const handleFullscreenChange = () => {
       const doc = document as Document & { webkitFullscreenElement?: Element | null };
       setIsFullscreen(Boolean(doc.fullscreenElement || doc.webkitFullscreenElement));
@@ -101,6 +122,11 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     video.addEventListener('volumechange', handleVolumeChangeEv);
     video.addEventListener('timeupdate', handleTimeUpdate);
     video.addEventListener('ended', handleEnded);
+    video.addEventListener('waiting', handleWaiting);
+    video.addEventListener('stalled', handleStalled);
+    video.addEventListener('canplay', handleCanPlay);
+    video.addEventListener('playing', handleCanPlay);
+    video.addEventListener('progress', handleProgress);
     document.addEventListener('fullscreenchange', handleFullscreenChange);
     document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
     window.addEventListener('keydown', handleKeyDown);
@@ -110,6 +136,11 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     video.removeEventListener('volumechange', handleVolumeChangeEv);
       video.removeEventListener('timeupdate', handleTimeUpdate);
       video.removeEventListener('ended', handleEnded);
+      video.removeEventListener('waiting', handleWaiting);
+      video.removeEventListener('stalled', handleStalled);
+      video.removeEventListener('canplay', handleCanPlay);
+      video.removeEventListener('playing', handleCanPlay);
+      video.removeEventListener('progress', handleProgress);
       document.removeEventListener('fullscreenchange', handleFullscreenChange);
       document.removeEventListener('webkitfullscreenchange', handleFullscreenChange);
       window.removeEventListener('keydown', handleKeyDown);
@@ -281,6 +312,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         src={streamUrl}
         poster={poster}
         autoPlay
+        preload="auto"
         className="w-full h-full object-contain cursor-pointer"
         onClick={togglePlay}
         onPlay={() => { setIsPlaying(true); setHasError(false); }}
@@ -288,6 +320,17 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         onError={() => setHasError(true)}
         playsInline
       />
+
+      {/* Buffering indicator — streams are single large MP4s from a slow
+          origin, so buffering is expected; show it instead of a frozen frame. */}
+      {isBuffering && isPlaying && (
+        <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none z-10 bg-black/30">
+          <div className="w-12 h-12 rounded-full border-4 border-white/20 border-t-green-500 animate-spin" />
+          <p className="mt-3 text-xs text-white/80 font-medium">
+            Buffering{bufferedPct > 0 ? ` — ${bufferedPct}% loaded` : '…'}
+          </p>
+        </div>
+      )}
 
       {/* Top overlay: title + VJ badge */}
       <div
@@ -362,14 +405,20 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         {/* Timeline */}
         <div className="flex items-center space-x-2 mb-2">
           <span className="text-[11px] font-mono text-neutral-300 shrink-0">{formatTime(currentTime)}</span>
-          <input
-            type="range"
-            min={0}
-            max={duration || 100}
-            value={currentTime}
-            onChange={handleSeek}
-            className="w-full h-1.5 bg-white/20 rounded-full appearance-none cursor-pointer accent-green-500 hover:h-2.5 transition-all"
-          />
+          <div className="relative flex-1 flex items-center">
+            {/* Buffered-ahead bar (lighter track under the seek thumb) */}
+            <div className="absolute inset-x-0 h-1.5 bg-white/10 rounded-full overflow-hidden pointer-events-none">
+              <div className="h-full bg-white/25 transition-all" style={{ width: `${bufferedPct}%` }} />
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={duration || 100}
+              value={currentTime}
+              onChange={handleSeek}
+              className="relative w-full h-1.5 bg-transparent rounded-full appearance-none cursor-pointer accent-green-500 hover:h-2.5 transition-all"
+            />
+          </div>
           <span className="text-[11px] font-mono text-neutral-400 shrink-0">{formatTime(duration)}</span>
         </div>
 

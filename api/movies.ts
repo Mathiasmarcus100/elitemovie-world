@@ -73,7 +73,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   if (supabaseUrl && supabaseKey) {
     const supabase = createClient(supabaseUrl, supabaseKey);
-    const cacheLimit = Number.isFinite(askedLimit) && askedLimit > 0 ? Math.min(500, askedLimit) : 500;
+    const cacheLimit = Number.isFinite(askedLimit) && askedLimit > 0 ? Math.min(1000, askedLimit) : 1000;
     let query = supabase.from('movies').select('*').order('created_at', { ascending: false }).limit(cacheLimit);
 
     if (searchTerm) {

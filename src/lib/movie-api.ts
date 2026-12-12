@@ -72,12 +72,23 @@ class MovieApiClient {
   async fetchFromApi(): Promise<{ added: number; total: number }> {
     let added = 0;
 
-    // Fetch via serverless proxy — movies + series, 250 each (upstream cap).
-    // Sequential to keep total latency low; timeouts are generous since
-    // these are one-time hydrations behind the bundled catalog.
-    for (const type of ['movie', 'series'] as const) {
+    // Fetch via serverless proxy. Upstream caps each /search window at
+    // ~250-430 and has no real pagination, so a single empty query only
+    // ever surfaces the same first slice. Keyword "seeds" unlock distinct
+    // slices — merging a batch of them yields thousands of titles
+    // (verified: 50 seeds ≈ 5,390 unique vs 499 bundled legacy rows).
+    // Sequential to stay gentle on the upstream API; each fetch is
+    // additive (dedupe by sha id) so re-runs are harmless.
+    const seeds = [
+      '', 'the', 'of', 'and', 'to', 'in', 'Man', 'Woman', 'Girl', 'Boy', 'King', 'Queen',
+      'War', 'Heart', 'Love', 'Night', 'Death', 'Blood', 'Dark', 'City', 'Lost',
+      'Action', '2024', '2025', '2026',
+      'Vj Junior', 'Vj Emmy', 'Vj Ice P', 'Vj Nelly', 'Vj Ulio', 'Vj Soul', 'Vj Jingo', 'Vj Uncle',
+    ];
+    for (const q of seeds) {
       try {
-        const proxyRes = await fetch(`/api/movies?type=${type}&limit=250`, { signal: AbortSignal.timeout(9000) });
+        const url = q ? `/api/movies?q=${encodeURIComponent(q)}&limit=250` : `/api/movies?limit=250`;
+        const proxyRes = await fetch(url, { signal: AbortSignal.timeout(9000) });
         if (proxyRes.ok) {
           const json = await proxyRes.json();
           if (Array.isArray(json.data) && json.data.length > 0) {

@@ -20,7 +20,11 @@ function getYear(movie: Movie): string {
   return '';
 }
 
-async function handleDownload(movie: Movie) {
+async function handleDownload(movie: Movie, hasAccess: boolean) {
+  if (!hasAccess) {
+    alert('🔒 Download is locked — get VIP or ask the admin for free access.');
+    return;
+  }
   const streamUrl = movie.stream_url;
   if (!streamUrl) {
     alert('No download link available for this movie yet.');
@@ -123,7 +127,7 @@ export const MovieCard: React.FC<MovieCardProps> = ({
             </button>
           )}
           <button
-            onClick={e => { e.preventDefault(); handleDownload(movie); }}
+            onClick={e => { e.preventDefault(); handleDownload(movie, hasActiveAccess); }}
             className="px-2 py-1 rounded bg-black/80 hover:bg-blue-600 text-white text-[10px] font-bold transition-colors ml-auto"
             title="Download"
           >

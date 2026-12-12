@@ -104,9 +104,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   } else {
     return res.status(401).json({ success: false, message: 'Login required to download.' });
   }
-  const [{ data: profile }, { data: freeAllRow }, { data: activeSub }] = await Promise.all([
+  const [{ data: profile }, { data: activeSub }] = await Promise.all([
     service.from('profiles').select('role, free_access').eq('id', uid).maybeSingle(),
-    service.from('site_settings').select('setting_value').eq('setting_key', 'free_access_for_all').maybeSingle(),
     service
       .from('subscriptions')
       .select('id, expires_at')
@@ -116,16 +115,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       .limit(1)
       .maybeSingle(),
   ]);
-  const freeForAllOn = (freeAllRow?.setting_value as { enabled?: unknown } | null)?.enabled === true;
+  // No global free-for-all: only admin, per-user free grant, or paid sub.
   const allowed =
     profile?.role === 'admin' ||
     profile?.free_access === true ||
-    freeForAllOn ||
     !!activeSub;
   // Mock/local users (no profiles row, no Supabase uid match) are denied too:
   // only a real signed-in account with access may download.
   if (!allowed) {
-    return res.status(403).json({ success: false, message: 'Download needs an active plan. Free plan for all is OFF.' });
+    return res.status(403).json({ success: false, message: 'Download needs an active plan — get VIP or ask the admin for free access.' });
   }
 
   // Ticket-authenticated requests must match what the ticket was minted for.

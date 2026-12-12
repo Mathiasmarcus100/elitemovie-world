@@ -67,7 +67,7 @@ export const MovieDetails: React.FC = () => {
       return;
     }
     if (!hasActiveAccess) {
-      setDownloadMsg('⚠ Download needs an active plan. Free plan for all is OFF — get VIP or ask the admin for free access.');
+      setDownloadMsg('⚠ Download needs an active plan — get VIP or ask the admin for free access.');
       return;
     }
 
@@ -169,7 +169,7 @@ export const MovieDetails: React.FC = () => {
         <div className="flex items-center gap-3 px-4 py-3 rounded-sm bg-amber-500/10 border border-amber-500/40">
           <Lock className="w-5 h-5 text-amber-500 shrink-0" />
           <p className="text-xs text-amber-300 font-semibold">
-            🔒 This movie is locked — free plan for all is OFF. Stream and download are disabled until you get a VIP subscription or the admin grants you free access.
+            🔒 Stream & download are locked — get a VIP subscription or ask the admin to grant you free access. You can still browse the full catalogue.
           </p>
         </div>
       )}
@@ -235,9 +235,9 @@ export const MovieDetails: React.FC = () => {
               <div className="flex flex-wrap items-center gap-3 pt-2">
                 {!hasActiveAccess && (
                   <p className="w-full text-xs text-amber-400 font-semibold">
-                    🔒 No active plan — free plan for all is OFF.
+                    🔒 No active plan — streaming & downloads are locked.
                     <Link to="/subscription" className="underline text-amber-300 ml-1">Get VIP</Link>
-                    <span className="text-neutral-400"> or ask the admin to turn free access ON.</span>
+                    <span className="text-neutral-400"> or ask the admin for free access.</span>
                   </p>
                 )}
                 <button

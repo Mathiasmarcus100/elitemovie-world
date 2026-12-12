@@ -32,7 +32,8 @@ export const Movies: React.FC = () => {
   useEffect(() => {
     let cancelled = false;
     async function load() {
-      setLoading(true);
+      // Only show the skeleton on page 1 — later pages keep what's on screen
+      if (page === 1) setLoading(true);
       try {
         const res = await movieApi.getMovies({
           genre: selectedGenre,
@@ -159,6 +160,11 @@ export const Movies: React.FC = () => {
             {loading ? 'Loading…' : `Load More (${(total - movies.length).toLocaleString()} remaining)`}
           </button>
         </div>
+      )}
+      {movies.length >= total && total > 0 && (
+        <p className="text-center text-xs text-gray-500 pb-4">
+          All {total.toLocaleString()} titles loaded
+        </p>
       )}
     </div>
   );

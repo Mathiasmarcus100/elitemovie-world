@@ -280,7 +280,42 @@ class MovieApiClient {
       };
     }
 
-    // Browse / filter view
+    // Browse / filter view — SERVER-paged: fetch only the page being viewed
+    // from the DB cache (source=cache carries filters + exact filtered
+    // total), so browsing reaches the WHOLE catalogue instead of ending
+    // when this device's locally loaded subset runs out. Falls back to
+    // filtering the local catalog if the server page is empty/unreachable.
+    {
+      const page = Math.max(1, params?.page ?? 1);
+      const limit = params?.limit && params.limit > 0 ? params.limit : 60;
+      const qs = new URLSearchParams({ source: 'cache', limit: String(limit), page: String(page) });
+      if (params?.genre && params.genre !== 'All') qs.set('genre', params.genre);
+      if (params?.vj && params.vj !== 'All VJs') qs.set('vj', params.vj);
+      if (params?.type && params.type !== 'all') qs.set('type', params.type);
+      try {
+        const r = await fetch(`/api/movies?${qs.toString()}`, { signal: AbortSignal.timeout(12000) });
+        if (r.ok) {
+          const j = await r.json();
+          const rows: RawCatalogMovie[] = Array.isArray(j.data) ? j.data : [];
+          const total = typeof j.total === 'number' ? j.total : rows.length;
+          if (rows.length > 0 || page === 1) {
+            const mapped = rows.map(mapRawToMovie);
+            this.addMovies(mapped);
+            return {
+              success: true,
+              data: mapped,
+              total,
+              page,
+              page_size: limit,
+              source: 'cached_db' as const,
+              message: `Loaded page ${page} (${mapped.length} of ${total})`,
+            };
+          }
+        }
+      } catch { /* fall through to local filtering */ }
+    }
+
+    // Local fallback (offline / cache miss): filter the in-memory catalog
     let list = [...this.masterCatalog];
 
     // New movies first

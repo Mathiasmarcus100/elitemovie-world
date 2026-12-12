@@ -41,23 +41,30 @@ export async function startMovieDownload(streamUrl: string, title: string): Prom
     } catch { /* fall through without auth header */ }
   }
 
-  // Fetch the redirect target ourselves so the Authorization header rides
-  // along. On success this resolves to the upstream file response; turn it
-  // into a blob URL the browser saves as the movie file.
-  const res = await fetch(href, { method: 'GET', headers }).catch(() => null);
-  if (!res) throw new Error('Download failed — could not reach the download server. Check your connection and try again.');
-  if (res.status === 401) throw new Error('Please log in first, then tap Download again.');
-  if (res.status === 403) throw new Error('Download is not available for this title right now.');
-  if (!res.ok) throw new Error('Download failed — the file could not be reached. Please try again.');
+  // FAST PREFLIGHT ONLY: HEAD confirms auth/access/reachability in ~1s,
+  // then the browser downloads NATIVELY (start instantly, resume support,
+  // OS download manager shows progress). The old flow fetched the ENTIRE
+  // file as a blob before saving, so large movies appeared stuck for
+  // minutes before anything started.
+  const PREFLIGHT_TIMEOUT_MS = 12000;
+  const headRes = await fetch(
+    `/api/download?url=${encodeURIComponent(targetUrl)}&filename=${encodeURIComponent(safeName)}`,
+    { method: 'HEAD', headers, signal: AbortSignal.timeout(PREFLIGHT_TIMEOUT_MS) },
+  ).catch(() => null);
+  if (!headRes) throw new Error('Download failed — could not reach the download server. Check your connection and try again.');
+  if (headRes.status === 401) throw new Error('Please log in first, then tap Download again.');
+  if (headRes.status === 403) throw new Error('Download is not available for this title right now.');
+  if (!headRes.ok) throw new Error('Download failed — the file could not be reached. Please try again.');
 
-  const blob = await res.blob();
-  const objectUrl = URL.createObjectURL(blob);
+  // Native browser download: plain anchor to the redirect endpoint.
+  // (The Authorization header was already proven valid by the HEAD above;
+  // the server also accepts the session cookie fallback.)
   const a = document.createElement('a');
-  a.href = objectUrl;
+  a.href = href;
   a.download = safeName;
+  a.rel = 'noopener';
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
-  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
   return safeName;
 }

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import { Download } from 'lucide-react';
+import { Download, Lock } from 'lucide-react';
 import { movieApi } from '../lib/movie-api';
 import { Movie } from '../lib/movie-api-types';
 import { VideoPlayer } from '../components/player/VideoPlayer';

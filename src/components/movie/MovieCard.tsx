@@ -2,6 +2,8 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import { Movie } from '../../lib/movie-api-types';
 import { startMovieDownload } from '../../lib/download';
+import { Lock } from 'lucide-react';
+import { useAuth } from '../../lib/auth';
 
 interface MovieCardProps {
   movie: Movie;
@@ -52,6 +54,8 @@ export const MovieCard: React.FC<MovieCardProps> = ({
   inMyList = false,
   onToggleMyList,
 }) => {
+  const { hasActiveAccess, loading } = useAuth();
+  const locked = !loading && !hasActiveAccess;
   const year = getYear(movie);
 
   return (
@@ -86,17 +90,26 @@ export const MovieCard: React.FC<MovieCardProps> = ({
         </div>
 
         {/* Play overlay */}
-        <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity bg-black/50 backdrop-blur-[1px]">
-          <Link
-            to={`/movie/${movie.external_movie_id}`}
-            className="p-3 rounded-full bg-green-500 hover:bg-green-400 text-white flex items-center justify-center shadow-lg transform scale-90 group-hover:scale-100 transition-all"
-            title="Watch Details"
-          >
-            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" className="size-6 ml-0.5">
-              <path fillRule="evenodd" d="M4.5 5.653c0-1.427 1.529-2.33 2.779-1.643l11.54 6.347c1.295.712 1.295 2.573 0 3.286L7.28 19.99c-1.25.687-2.779-.217-2.779-1.643V5.653Z" clipRule="evenodd" />
-            </svg>
-          </Link>
-        </div>
+        {locked ? (
+          <div className="absolute inset-0 flex items-center justify-center bg-black/60 backdrop-blur-[1px] pointer-events-none">
+            <div className="flex flex-col items-center gap-2">
+              <Lock className="w-10 h-10 text-gray-400" />
+              <span className="text-[10px] text-gray-400 font-bold uppercase tracking-wider px-2 py-1 rounded bg-white/10 border border-white/20">Locked</span>
+            </div>
+          </div>
+        ) : (
+          <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity bg-black/50 backdrop-blur-[1px]">
+            <Link
+              to={`/movie/${movie.external_movie_id}`}
+              className="p-3 rounded-full bg-green-500 hover:bg-green-400 text-white flex items-center justify-center shadow-lg transform scale-90 group-hover:scale-100 transition-all"
+              title="Watch Details"
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" className="size-6 ml-0.5">
+                <path fillRule="evenodd" d="M4.5 5.653c0-1.427 1.529-2.33 2.779-1.643l11.54 6.347c1.295.712 1.295 2.573 0 3.286L7.28 19.99c-1.25.687-2.779-.217-2.779-1.643V5.653Z" clipRule="evenodd" />
+              </svg>
+            </Link>
+          </div>
+        )}
 
         {/* Bottom action row: Watchlist + Download */}
         <div className="absolute bottom-2 inset-x-2 flex justify-between items-center opacity-0 group-hover:opacity-100 transition-opacity">

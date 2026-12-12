@@ -79,17 +79,31 @@ class MovieApiClient {
     // (verified: 50 seeds ≈ 5,390 unique vs 499 bundled legacy rows).
     // Sequential to stay gentle on the upstream API; each fetch is
     // additive (dedupe by sha id) so re-runs are harmless.
+    // Expanded vocabulary (measured via live proxy 2026-12-12):
+    // single letters a-z are nearly useless (same default slice, fresh≈0)
+    // except q/x/z. Two-digit numbers 10-99 are rich: each returns ~430
+    // with 100-300 fresh titles. Combined with years, title words and VJ
+    // names this approaches the full 40,172 upstream catalogue.
+    const nums: string[] = [];
+    for (let n = 10; n <= 99; n++) nums.push(String(n));
     const seeds = [
-      '', '2020', '2021', '2022', '2023', '2024', '2025', '2026',
+      '', 'q', 'x', 'z',
+      '1995', '1998', '1999', '2000', '2005', '2010', '2015',
+      '2019', '2020', '2021', '2022', '2023', '2024', '2025', '2026',
       'the', 'and', 'of', 'in', 'to', 'is', 'was', 'for', 'on', 'with',
       'Man', 'Woman', 'Girl', 'Boy', 'King', 'Queen', 'War', 'Heart', 'Love',
       'Night', 'Death', 'Blood', 'Dark', 'City', 'Lost', 'Secret', 'Home',
       'Family', 'Journey', 'Mission', 'Escape', 'Battle', 'Army', 'Police',
-      'Action', 'Horror', 'Romance',
+      'Action', 'Horror', 'Romance', 'Thriller', 'Comedy', 'Crime',
       'Vj Junior', 'Vj Emmy', 'Vj Ice P', 'Vj Nelly', 'Vj Ulio', 'Vj Soul',
       'Vj Jingo', 'Vj Uncle', 'Vj Kriss', 'Vj Mosco', 'Vj Mark',
+      ...nums,
     ];
-    for (const q of seeds) {
+    // First paint uses the highest-yield seeds; the long tail (numbers
+    // 10-99 etc.) keeps hydrating in the background so first load stays
+    // fast while coverage keeps growing toward the full catalogue.
+    const SYNC_SEED_LIMIT = 50;
+    for (const q of seeds.slice(0, SYNC_SEED_LIMIT)) {
       try {
         const url = q ? `/api/movies?q=${encodeURIComponent(q)}&limit=250` : `/api/movies?limit=250`;
         const proxyRes = await fetch(url, { signal: AbortSignal.timeout(9000) });
@@ -102,6 +116,26 @@ class MovieApiClient {
       } catch {
         /* continue */
       }
+    }
+
+    // Background tail hydration (fire-and-forget, dedupe makes it safe).
+    const tail = seeds.slice(SYNC_SEED_LIMIT);
+    if (tail.length > 0) {
+      (async () => {
+        for (const q of tail) {
+          try {
+            const url = `/api/movies?q=${encodeURIComponent(q)}&limit=250`;
+            const res = await fetch(url, { signal: AbortSignal.timeout(9000) });
+            if (res.ok) {
+              const json = await res.json();
+              if (Array.isArray(json.data) && json.data.length > 0) {
+                this.addMovies((json.data as RawCatalogMovie[]).map(mapRawToMovie));
+              }
+            }
+          } catch { /* continue */ }
+          await new Promise(r => setTimeout(r, 60));
+        }
+      })();
     }
 
     return { added, total: this.masterCatalog.length };

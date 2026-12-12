@@ -596,15 +596,22 @@ async function runSyncMovies(supabase: SupabaseClient | null, force = false): Pr
   // so we harvest many keyword-seeded windows and dedupe by sha id.
   // NOTE: upstream WAF blocks IPs that burst-scrape; keep this sequential
   // with a small delay and rely mostly on the 24h throttle below.
+  // Two-digit numbers 10-99 are the richest seeds (measured: ~430/window,
+  // 100-300 fresh each). Single letters are ~useless except q/x/z.
+  const numSeeds: string[] = [];
+  for (let n = 10; n <= 99; n++) numSeeds.push(String(n));
   const SEEDS = [
-    '', '2024', '2025', '2026', '2023', '2022', '2021', '2020',
-    'the', 'and', 'of', 'in', 'to', 'is', 'for', 'on', 'with',
+    '', 'q', 'x', 'z',
+    '1995', '1998', '1999', '2000', '2005', '2010', '2015',
+    '2019', '2020', '2021', '2022', '2023', '2024', '2025', '2026',
+    'the', 'and', 'of', 'in', 'to', 'is', 'was', 'for', 'on', 'with',
     'Man', 'Woman', 'Girl', 'Boy', 'King', 'Queen', 'War', 'Heart', 'Love',
     'Night', 'Death', 'Blood', 'Dark', 'City', 'Lost', 'Secret', 'Home',
     'Family', 'Journey', 'Mission', 'Escape', 'Battle', 'Army', 'Police',
-    'Action', 'Horror', 'Romance',
+    'Action', 'Horror', 'Romance', 'Thriller', 'Comedy', 'Crime',
     'Vj Junior', 'Vj Emmy', 'Vj Ice P', 'Vj Nelly', 'Vj Ulio', 'Vj Soul',
     'Vj Jingo', 'Vj Uncle', 'Vj Kriss', 'Vj Mosco', 'Vj Mark',
+    ...numSeeds,
   ];
   for (const q of SEEDS) {
     try {

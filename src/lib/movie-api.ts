@@ -80,10 +80,14 @@ class MovieApiClient {
     // Sequential to stay gentle on the upstream API; each fetch is
     // additive (dedupe by sha id) so re-runs are harmless.
     const seeds = [
-      '', 'the', 'of', 'and', 'to', 'in', 'Man', 'Woman', 'Girl', 'Boy', 'King', 'Queen',
-      'War', 'Heart', 'Love', 'Night', 'Death', 'Blood', 'Dark', 'City', 'Lost',
-      'Action', '2024', '2025', '2026',
-      'Vj Junior', 'Vj Emmy', 'Vj Ice P', 'Vj Nelly', 'Vj Ulio', 'Vj Soul', 'Vj Jingo', 'Vj Uncle',
+      '', '2020', '2021', '2022', '2023', '2024', '2025', '2026',
+      'the', 'and', 'of', 'in', 'to', 'is', 'was', 'for', 'on', 'with',
+      'Man', 'Woman', 'Girl', 'Boy', 'King', 'Queen', 'War', 'Heart', 'Love',
+      'Night', 'Death', 'Blood', 'Dark', 'City', 'Lost', 'Secret', 'Home',
+      'Family', 'Journey', 'Mission', 'Escape', 'Battle', 'Army', 'Police',
+      'Action', 'Horror', 'Romance',
+      'Vj Junior', 'Vj Emmy', 'Vj Ice P', 'Vj Nelly', 'Vj Ulio', 'Vj Soul',
+      'Vj Jingo', 'Vj Uncle', 'Vj Kriss', 'Vj Mosco', 'Vj Mark',
     ];
     for (const q of seeds) {
       try {

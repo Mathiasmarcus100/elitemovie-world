@@ -590,29 +590,43 @@ async function runSyncMovies(supabase: SupabaseClient | null, force = false): Pr
 
   const collected: RawUpstreamItem[] = [];
   const upstreamStatus: Record<string, string> = {};
-  // Upstream (movie-api.shacks.tech) now serves its catalogue from /dashboard
-  // (its own frontend fetches `/dashboard` with Accept: application/json);
-  // the old /movies, /latest, /series paths return the SPA HTML page.
-  for (const path of ['/dashboard', '/movies', '/latest', '/series']) {
+  // Upstream (movie-api.shacks.tech) real JSON endpoint is /search.
+  // /dashboard, /movies, /latest, /series return the SPA HTML shell.
+  // /search has no working pagination (offset/page ignored, ~430 cap),
+  // so we harvest many keyword-seeded windows and dedupe by sha id.
+  // NOTE: upstream WAF blocks IPs that burst-scrape; keep this sequential
+  // with a small delay and rely mostly on the 24h throttle below.
+  const SEEDS = [
+    '', '2024', '2025', '2026', '2023', '2022', '2021', '2020',
+    'the', 'and', 'of', 'in', 'to', 'is', 'for', 'on', 'with',
+    'Man', 'Woman', 'Girl', 'Boy', 'King', 'Queen', 'War', 'Heart', 'Love',
+    'Night', 'Death', 'Blood', 'Dark', 'City', 'Lost', 'Secret', 'Home',
+    'Family', 'Journey', 'Mission', 'Escape', 'Battle', 'Army', 'Police',
+    'Action', 'Horror', 'Romance',
+    'Vj Junior', 'Vj Emmy', 'Vj Ice P', 'Vj Nelly', 'Vj Ulio', 'Vj Soul',
+    'Vj Jingo', 'Vj Uncle', 'Vj Kriss', 'Vj Mosco', 'Vj Mark',
+  ];
+  for (const q of SEEDS) {
     try {
-      const r = await fetch(`${baseUrl}${path}`, { headers, signal: AbortSignal.timeout(15000) });
-      upstreamStatus[path] = String(r.status);
-      if (r.ok) {
-        const rawText = await r.text();
-        let json: any;
-        try { json = JSON.parse(rawText); } catch { continue; }
-        const items: RawUpstreamItem[] = [
-          ...(Array.isArray(json) ? json : []),
-          ...(json.movies || []),
-          ...(json.latest || []),
-          ...(json.episodes || []),
-          ...(json.series || []).map((s: RawUpstreamItem) => ({ ...s, is_series: true })),
-        ];
-        collected.push(...items);
-        if (collected.length > 0) break; // first working catalogue endpoint wins
-      }
+      const qs = new URLSearchParams();
+      qs.set('q', q);
+      qs.set('limit', '250');
+      const r = await fetch(`${baseUrl}/search?${qs.toString()}`, { headers, signal: AbortSignal.timeout(12000) });
+      upstreamStatus[q || '(empty)'] = String(r.status);
+      if (!r.ok) continue;
+      const rawText = await r.text();
+      let json: any;
+      try { json = JSON.parse(rawText); } catch { continue; }
+      const items: RawUpstreamItem[] = [
+        ...(Array.isArray(json) ? json : []),
+        ...(json.items || []),
+        ...(json.movies || []),
+        ...(json.series || []).map((s: RawUpstreamItem) => ({ ...s, is_series: true })),
+      ];
+      collected.push(...items);
+      await new Promise(res => setTimeout(res, 150));
     } catch (e) {
-      upstreamStatus[path] = `ERR:${(e as Error)?.message || 'fetch_failed'}`;
+      upstreamStatus[q || '(empty)'] = `ERR:${(e as Error)?.message || 'fetch_failed'}`;
     }
   }
 
@@ -645,7 +659,11 @@ async function runSyncMovies(supabase: SupabaseClient | null, force = false): Pr
       last_synced_at: new Date().toISOString(),
     }));
 
-    await supabase.from('movies').upsert(rows, { onConflict: 'external_movie_id', ignoreDuplicates: false });
+    // Chunked upserts (seeded harvest can be ~8k rows; single payloads risk limits)
+    const CHUNK = 500;
+    for (let i = 0; i < rows.length; i += CHUNK) {
+      await supabase.from('movies').upsert(rows.slice(i, i + CHUNK), { onConflict: 'external_movie_id', ignoreDuplicates: false });
+    }
 
     const { count: afterCount } = await supabase.from('movies').select('*', { count: 'exact', head: true });
     totalInDb = afterCount ?? rows.length;

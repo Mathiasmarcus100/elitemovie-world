@@ -13,7 +13,51 @@
     <meta name="apple-mobile-web-app-title" content="EliteMovie" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>EliteMovie World | Watch Translated Movies Online & TV Shows</title>
-    <meta name="description" content="Watch TRANSLATED Movies Online & TV Shows. Katandika Butandisi - Localized Ugandan VJ Translations." />
+    <meta name="description" content="EliteMovie World — watch translated movies & TV shows online. Katandika Butandisi: Ugandan VJ-translated movies and series, free to browse, new titles added daily." />
+    <meta name="keywords" content="EliteMovie, EliteWatch, translated movies, VJ Junior, Ugandan movies translated, watch movies online, TV series, Katandika Butandisi, MunoWatch alternative" />
+    <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />
+    <meta name="googlebot" content="index, follow" />
+    <meta name="author" content="EliteMovie World" />
+    <link rel="canonical" href="https://elitemovie-world.vercel.app/" />
+
+    <!-- Open Graph (Facebook / WhatsApp / Telegram link previews) -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="EliteMovie World" />
+    <meta property="og:title" content="EliteMovie World | Watch Translated Movies Online & TV Shows" />
+    <meta property="og:description" content="Katandika Butandisi — Ugandan VJ-translated movies & series. Browse thousands of titles, new ones added daily." />
+    <meta property="og:url" content="https://elitemovie-world.vercel.app/" />
+    <meta property="og:image" content="https://elitemovie-world.vercel.app/icons/icon-512.png" />
+    <meta property="og:image:width" content="512" />
+    <meta property="og:image:height" content="512" />
+    <meta property="og:locale" content="en_UG" />
+
+    <!-- Twitter / X card -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="EliteMovie World | Watch Translated Movies Online & TV Shows" />
+    <meta name="twitter:description" content="Katandika Butandisi — Ugandan VJ-translated movies & series. Browse thousands of titles, new ones added daily." />
+    <meta name="twitter:image" content="https://elitemovie-world.vercel.app/icons/icon-512.png" />
+
+    <!-- Structured data: helps Google show a rich result (logo, sitename, description) -->
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@graph": [
+        {
+          "@type": "WebSite",
+          "name": "EliteMovie World",
+          "alternateName": ["EliteWatch", "Elite Movie World"],
+          "url": "https://elitemovie-world.vercel.app/",
+          "description": "Watch translated movies & TV shows online — Ugandan VJ translations, new titles added daily.",
+          "publisher": { "@type": "Organization", "name": "EliteMovie World", "logo": { "@type": "ImageObject", "url": "https://elitemovie-world.vercel.app/icons/icon-512.png" } },
+          "potentialAction": {
+            "@type": "SearchAction",
+            "target": "https://elitemovie-world.vercel.app/search?q={search_term_string}",
+            "query-input": "required name=search_term_string"
+          }
+        }
+      ]
+    }
+    </script>
     
     <!-- Open Sans & Material Symbols like MunoWatch -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -22,7 +66,19 @@
     <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded" rel="stylesheet" />
   </head>
   <body class="bg-[#010318] text-gray-200 flex flex-col min-h-[100vh] w-[100%] antialiased selection:bg-green-500 selection:text-white">
-    <div id="root"></div>
+    <div id="root">
+      <!-- Crawlable fallback text (replaced by the app once JavaScript loads) -->
+      <main style="max-width:760px;margin:48px auto;padding:0 20px;font-family:system-ui,sans-serif;color:#e5e7eb">
+        <h1>EliteMovie World — Watch Translated Movies Online &amp; TV Shows</h1>
+        <p>Katandika Butandisi. Browse thousands of Ugandan VJ-translated movies and series, with new titles added every day. Enable JavaScript to start watching.</p>
+        <nav>
+          <a href="/movies">All Movies</a> ·
+          <a href="/categories">Categories</a> ·
+          <a href="/search">Search</a>
+        </nav>
+      </main>
+    </div>
+    <noscript><p style="text-align:center;font-family:system-ui,sans-serif;color:#e5e7eb">EliteMovie World needs JavaScript enabled to watch translated movies. Please enable JavaScript and reload.</p></noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

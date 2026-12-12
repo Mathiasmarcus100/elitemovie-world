@@ -1,0 +1,9 @@
+User-agent: *
+Allow: /
+Disallow: /admin
+Disallow: /api/
+Disallow: /profile
+Disallow: /my-list
+Disallow: /history
+
+Sitemap: https://elitemovie-world.vercel.app/sitemap.xml

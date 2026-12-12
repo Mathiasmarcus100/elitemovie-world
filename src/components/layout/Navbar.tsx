@@ -3,7 +3,6 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../lib/auth';
 import { GENRES_LIST, VJ_LIST } from '../../lib/movie-api-mappers';
 import { Bell } from 'lucide-react';
-import { onInstallAvailable, promptInstall, isStandalone } from '../../lib/pwa';
 
 export const Navbar: React.FC = () => {
   const [openDropdown, setOpenDropdown] = useState<'genre' | 'vj' | 'account' | 'notifications' | null>(null);
@@ -14,22 +13,6 @@ export const Navbar: React.FC = () => {
   const navigate = useNavigate();
   const navRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
-  const [installAvailable, setInstallAvailable] = useState(false);
-  const [standaloneApp] = useState(() => isStandalone());
-
-  useEffect(() => onInstallAvailable(setInstallAvailable), []);
-
-  const handleDownloadApp = async () => {
-    setMobileMenuOpen(false);
-    setOpenDropdown(null);
-    if (installAvailable) {
-      await promptInstall();
-    } else if (!standaloneApp) {
-      // No install prompt yet (browser not ready): the bottom install banner
-      // and the browser menu will offer it shortly.
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    }
-  };
 
   useEffect(() => {
     function handleClickOutside(e: MouseEvent) {
@@ -202,21 +185,7 @@ export const Navbar: React.FC = () => {
               </Link>
             </li>
 
-            {/* Download App (PWA install) */}
-            {!standaloneApp && (
-              <li className="py-2 px-1">
-                <button
-                  type="button"
-                  onClick={handleDownloadApp}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-md bg-green-600 hover:bg-green-500 text-white text-nowrap transition-colors font-bold"
-                >
-                  <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth="2" stroke="currentColor" className="size-4">
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 18.75 18.75V16.5M16.5 12 12 16.5m0 0L7.5 12m4.5 4.5V3" />
-                  </svg>
-                  Download APK
-                </button>
-              </li>
-            )}
+
               </>
             )}
 
@@ -408,18 +377,6 @@ export const Navbar: React.FC = () => {
                 <Link to="/movies?genre=Action" onClick={() => setMobileMenuOpen(false)} className="block px-3 py-2 rounded hover:text-green-500">Genre</Link>
                 <Link to="/my-list" onClick={() => setMobileMenuOpen(false)} className="block px-3 py-2 rounded hover:text-green-500">Watchlist</Link>
               </>
-            )}
-            {!standaloneApp && (
-              <button
-                type="button"
-                onClick={handleDownloadApp}
-                className="flex items-center gap-2 px-3 py-2 rounded bg-green-600 hover:bg-green-500 text-white text-left"
-              >
-                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth="2" stroke="currentColor" className="size-5">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 18.75 18.75V16.5M16.5 12 12 16.5m0 0L7.5 12m4.5 4.5V3" />
-                </svg>
-                Download APK — Install App
-              </button>
             )}
             <Link to="/subscription" onClick={() => setMobileMenuOpen(false)} className="block px-3 py-2 rounded text-amber-400">👑 VIP Subscription</Link>
             {user ? (

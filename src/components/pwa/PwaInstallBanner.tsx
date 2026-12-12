@@ -31,6 +31,8 @@ export const PwaInstallBanner: React.FC = () => {
   useEffect(() => onUpdateAvailable(setUpdateAvailable), []);
 
   if (dismissed) return null;
+  // Install promotion removed by owner request — only surface SW updates.
+  if (!updateAvailable) return null;
   if (standalone && !updateAvailable) return null;
 
   const dismiss = () => {

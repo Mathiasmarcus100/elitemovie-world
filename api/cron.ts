@@ -601,6 +601,19 @@ async function runSyncMovies(supabase: SupabaseClient | null, force = false): Pr
     '2037', '2038', '2039', '2040',
   ];
   for (let n = 325; n <= 1000; n += 25) measuredSeeds.push(String(n));
+  // Second measured wave (2026-12-12, vs 23,484-row DB): 4-digit number
+  // shards are the richest remaining unlock (5750 +170 new, 1250 +151,
+  // 8250 +147...), plus episode markers and a few phrase fragments.
+  // 117 of 155 probed terms yielded unseen titles.
+  const shardSeeds: string[] = [];
+  for (let n = 1250; n <= 9750; n += 250) shardSeeds.push(String(n));
+  measuredSeeds.push(
+    'S01', 'S02', 'S03', 'E01', 'Episode', 'Season 4', 'Season 5',
+    'My Husband', 'The Last', 'The Good', 'The Legend', 'The World',
+    'No ', 'Up ', 'Us ', 'We ', 'Go ', 'So ', 'Do ',
+    '20', '25', '30', '31', '32', '33', '09', '02', '05',
+    'movie', 'drama', ...shardSeeds,
+  );
   const SEEDS = [
     '', 'q', 'x', 'z',
     '1965', '1970', '1975', '1980', '1985', '1990',

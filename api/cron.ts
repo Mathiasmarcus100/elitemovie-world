@@ -555,29 +555,6 @@ async function runCheckApi(): Promise<TaskResult> {
 }
 
 async function runSyncMovies(supabase: SupabaseClient | null, force = false): Promise<TaskResult> {
-  if (!force && supabase) {
-    const { data: lastSync } = await supabase
-      .from('api_sync_logs')
-      .select('completed_at')
-      .eq('task_name', 'sync-movies')
-      .eq('status', 'success')
-      .order('completed_at', { ascending: false })
-      .limit(1)
-      .maybeSingle();
-
-    if (lastSync?.completed_at) {
-      const ageMs = Date.now() - new Date(lastSync.completed_at).getTime();
-      if (ageMs < 24 * 60 * 60 * 1000) {
-        return {
-          success: true,
-          task: 'sync-movies',
-          skipped: true,
-          message: 'Already synced within the last 24 hours.',
-        };
-      }
-    }
-  }
-
   const startedAt = new Date().toISOString();
   const baseUrl = (process.env.MOVIE_API_BASE_URL || 'https://movie-api.shacks.tech').replace(/\/+$/, '');
   const apiKey = process.env.MOVIE_API_KEY;
@@ -613,7 +590,18 @@ async function runSyncMovies(supabase: SupabaseClient | null, force = false): Pr
     'Vj Jingo', 'Vj Uncle', 'Vj Kriss', 'Vj Mosco', 'Vj Mark',
     ...numSeeds,
   ];
-  for (const q of SEEDS) {
+  // Per-minute slice mode: cron-job.org hits /api/cron every minute, so
+  // each (non-force) run processes the NEXT slice of seeds instead of
+  // re-harvesting all ~160 seeds or skipping for 24h. 6 seeds/min ->
+  // full cycle in ~27 minutes, each run finishing in a few seconds.
+  const SLICE_SIZE = 6;
+  let seedsToRun = SEEDS;
+  if (!force) {
+    const epochMinute = Math.floor(Date.now() / 60000);
+    const sliceStart = (epochMinute * SLICE_SIZE) % SEEDS.length;
+    seedsToRun = Array.from({ length: SLICE_SIZE }, (_, i) => SEEDS[(sliceStart + i) % SEEDS.length]);
+  }
+  for (const q of seedsToRun) {
     try {
       const qs = new URLSearchParams();
       qs.set('q', q);
@@ -688,6 +676,9 @@ async function runSyncMovies(supabase: SupabaseClient | null, force = false): Pr
   return {
     success: true,
     task: 'sync-movies',
+    mode: force ? 'full' : 'slice',
+    seeds_run: seedsToRun,
+    seeds_total: SEEDS.length,
     records_processed: uniqueMap.size,
     added,
     total: totalInDb,

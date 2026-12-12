@@ -62,8 +62,12 @@ class MovieApiClient {
     return added;
   }
 
+  /** True catalogue size in the DB (set from the cache API's `total`).
+   *  masterCatalog.length is only this device's loaded subset and varies
+   *  per visit — never display it as the catalogue total. */
+  dbTotal = 0;
   get totalCount() {
-    return this.masterCatalog.length;
+    return this.dbTotal > 0 ? this.dbTotal : this.masterCatalog.length;
   }
 
   /**
@@ -111,6 +115,7 @@ class MovieApiClient {
       const res = await fetch('/api/movies?source=cache&limit=1000&page=1', { signal: AbortSignal.timeout(8000) });
       if (res.ok) {
         const json = await res.json();
+        if (typeof json.total === 'number' && json.total > 0) this.dbTotal = json.total;
         if (Array.isArray(json.data) && json.data.length > 0) {
           added += this.addMovies((json.data as RawCatalogMovie[]).map(mapRawToMovie));
         }
@@ -118,6 +123,28 @@ class MovieApiClient {
     } catch { /* offline — bundled/local catalog still renders */ }
 
     this.persistLocal();
+
+    // Background full-catalogue fill: pull every remaining cache page so
+    // this device eventually holds the WHOLE catalogue, not just page 1.
+    // Additive only — nothing here can shrink the catalogue.
+    (async () => {
+      const PAGE = 2000;
+      for (let page = 2; page <= 30; page++) {
+        try {
+          const r = await fetch(`/api/movies?source=cache&limit=${PAGE}&page=${page}`, { signal: AbortSignal.timeout(20000) });
+          if (!r.ok) break;
+          const j = await r.json();
+          if (typeof j.total === 'number' && j.total > 0) this.dbTotal = j.total;
+          if (!Array.isArray(j.data) || j.data.length === 0) break;
+          const n = this.addMovies((j.data as RawCatalogMovie[]).map(mapRawToMovie));
+          this.persistLocal();
+          if (j.data.length < PAGE && n === 0) break;
+          if (this.dbTotal > 0 && this.masterCatalog.length >= this.dbTotal) break;
+        } catch { break; }
+        await new Promise(r2 => setTimeout(r2, 120));
+      }
+      this.persistLocal();
+    })();
 
     // Background refresh: rotate through seeds by day so repeated visits
     // gradually widen coverage. Rotating index = day-of-year % seeds.length.

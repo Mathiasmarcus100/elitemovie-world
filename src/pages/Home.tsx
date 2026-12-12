@@ -52,7 +52,7 @@ export const Home: React.FC = () => {
         setMostLiked(movieApi.getMostLiked(20));
         // Catalog size is admin-only. Keep the count for admins; never
         // fetch/store/show it for regular visitors.
-        setTotalMovies(isAdmin ? movieApi.totalCount : 0);
+        setTotalMovies(isAdmin ? (movieApi.dbTotal || movieApi.totalCount) : 0);
 
         const genreData: Record<string, Movie[]> = {};
         for (const genre of FAVOURITE_GENRES) {

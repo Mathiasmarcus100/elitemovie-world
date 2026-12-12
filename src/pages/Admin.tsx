@@ -327,7 +327,7 @@ export const Admin: React.FC = () => {
               <span>Total Movies</span>
               <Database className="w-4 h-4 text-blue-400" />
             </div>
-            <div className="text-3xl font-black text-white">{movieApi.totalCount.toLocaleString()}</div>
+            <div className="text-3xl font-black text-white">{(movieApi.dbTotal || movieApi.totalCount).toLocaleString()}</div>
             <div className="text-[10px] text-emerald-400 font-semibold">In catalog</div>
           </div>
           <div className="bg-[#060817] p-5 rounded border border-gray-800 space-y-2">
@@ -394,7 +394,7 @@ export const Admin: React.FC = () => {
             <div className="space-y-2 text-xs">
               <div className="flex justify-between py-1 border-b border-gray-800">
                 <span className="text-gray-400">Total Movies</span>
-                <span className="text-white font-bold">{movieApi.totalCount.toLocaleString()}</span>
+                <span className="text-white font-bold">{(movieApi.dbTotal || movieApi.totalCount).toLocaleString()}</span>
               </div>
               <div className="flex justify-between py-1 border-b border-gray-800">
                 <span className="text-gray-400">Cron Job</span>

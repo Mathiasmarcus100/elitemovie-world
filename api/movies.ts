@@ -71,7 +71,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   // ?source=cache — serve ONLY from Supabase (fast first paint). The client
   // uses this for its initial load, then refreshes live in the background.
   if (source === 'cache') {
-    const cacheOnlyLimit = Number.isFinite(askedLimit) && askedLimit > 0 ? Math.min(2000, askedLimit) : 1000;
+    const cacheOnlyLimit = Number.isFinite(askedLimit) && askedLimit > 0 ? Math.min(10000, askedLimit) : 1000;
     const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
     const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_ANON_KEY;
     if (supabaseUrl && supabaseKey) {

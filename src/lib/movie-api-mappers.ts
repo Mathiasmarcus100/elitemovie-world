@@ -134,7 +134,7 @@ export function mapRawToMovie(raw: RawCatalogMovie): Movie {
     vj_name: raw.vj || 'VJ Junior',
     duration_minutes: durationMins,
     stream_url: streamUrl,
-    type: raw.is_series || Boolean(raw.episodes?.length) || Boolean(raw.series_code) ? 'series' : 'movie',
+    type: raw.is_series || raw.type?.toLowerCase() === 'series' || raw.media_type?.toLowerCase() === 'series' || Boolean(raw.episodes?.length) ? 'series' : 'movie',
     is_featured: numForRating % 5 === 0,
     is_trending: true,
     timestamp: raw.timestamp,

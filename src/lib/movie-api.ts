@@ -72,17 +72,21 @@ class MovieApiClient {
   async fetchFromApi(): Promise<{ added: number; total: number }> {
     let added = 0;
 
-    // Fetch via serverless proxy
-    try {
-      const proxyRes = await fetch('/api/movies', { signal: AbortSignal.timeout(5000) });
-      if (proxyRes.ok) {
-        const json = await proxyRes.json();
-        if (Array.isArray(json.data) && json.data.length > 0) {
-          added += this.addMovies((json.data as RawCatalogMovie[]).map(mapRawToMovie));
+    // Fetch via serverless proxy — movies + series, 250 each (upstream cap).
+    // Sequential to keep total latency low; timeouts are generous since
+    // these are one-time hydrations behind the bundled catalog.
+    for (const type of ['movie', 'series'] as const) {
+      try {
+        const proxyRes = await fetch(`/api/movies?type=${type}&limit=250`, { signal: AbortSignal.timeout(9000) });
+        if (proxyRes.ok) {
+          const json = await proxyRes.json();
+          if (Array.isArray(json.data) && json.data.length > 0) {
+            added += this.addMovies((json.data as RawCatalogMovie[]).map(mapRawToMovie));
+          }
         }
+      } catch {
+        /* continue */
       }
-    } catch {
-      /* continue */
     }
 
     return { added, total: this.masterCatalog.length };

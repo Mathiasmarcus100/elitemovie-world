@@ -165,6 +165,14 @@ export const MovieDetails: React.FC = () => {
 
   return (
     <div className="w-[95%] lg:w-[85%] mx-auto py-8 space-y-8">
+      {!hasActiveAccess && (
+        <div className="flex items-center gap-3 px-4 py-3 rounded-sm bg-amber-500/10 border border-amber-500/40">
+          <Lock className="w-5 h-5 text-amber-500 shrink-0" />
+          <p className="text-xs text-amber-300 font-semibold">
+            🔒 This movie is locked — free plan for all is OFF. Stream and download are disabled until you get a VIP subscription or the admin grants you free access.
+          </p>
+        </div>
+      )}
       
       {/* Player Section or Backdrop */}
       {isPlaying ? (

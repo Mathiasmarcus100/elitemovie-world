@@ -12,7 +12,10 @@ export const Movies: React.FC = () => {
   const typeParam = searchParams.get('type') || 'all';
 
   const [movies, setMovies] = useState<Movie[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
+  const PAGE_SIZE = 60;
   const [selectedGenre, setSelectedGenre] = useState(genreParam);
   const [selectedVj, setSelectedVj] = useState(vjParam);
   const [selectedType, setSelectedType] = useState(typeParam);
@@ -23,7 +26,11 @@ export const Movies: React.FC = () => {
     setSelectedType(typeParam);
   }, [genreParam, vjParam, typeParam]);
 
+  // Reset to page 1 whenever filters change (incl. arriving via See all →)
+  useEffect(() => { setPage(1); }, [selectedGenre, selectedVj, selectedType]);
+
   useEffect(() => {
+    let cancelled = false;
     async function load() {
       setLoading(true);
       try {
@@ -31,14 +38,19 @@ export const Movies: React.FC = () => {
           genre: selectedGenre,
           vj: selectedVj,
           type: selectedType,
+          page,
+          limit: PAGE_SIZE,
         });
-        setMovies(res.data);
+        if (cancelled) return;
+        setTotal(res.total ?? res.data.length);
+        setMovies(prev => (page === 1 ? res.data : [...prev, ...res.data]));
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     }
     load();
-  }, [selectedGenre, selectedVj, selectedType]);
+    return () => { cancelled = true; };
+  }, [selectedGenre, selectedVj, selectedType, page]);
 
   const handleGenreChange = (g: string) => {
     setSelectedGenre(g);
@@ -127,11 +139,27 @@ export const Movies: React.FC = () => {
         </div>
       </div>
 
+      <p className="text-xs text-gray-500">
+        Showing {movies.length.toLocaleString()} of {total.toLocaleString()} titles
+      </p>
+
       <MovieGrid
         movies={movies}
-        loading={loading}
+        loading={loading && page === 1}
         emptyMessage="No movies found for the selected filters."
       />
+
+      {movies.length < total && (
+        <div className="flex justify-center pt-2 pb-4">
+          <button
+            onClick={() => setPage(p => p + 1)}
+            disabled={loading}
+            className="px-8 py-2.5 rounded-full bg-green-600 hover:bg-green-500 disabled:opacity-50 text-white text-sm font-bold transition-colors"
+          >
+            {loading ? 'Loading…' : `Load More (${(total - movies.length).toLocaleString()} remaining)`}
+          </button>
+        </div>
+      )}
     </div>
   );
 };

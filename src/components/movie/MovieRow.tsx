@@ -56,7 +56,8 @@ export const MovieRow: React.FC<MovieRowProps> = ({
           {viewAllLink && (
             <Link
               to={viewAllLink}
-              className="text-xs text-green-400 hover:text-green-300 font-semibold mr-1"
+              onClick={e => e.stopPropagation()}
+              className="relative z-10 text-sm sm:text-base font-bold text-green-400 hover:text-green-300 hover:underline px-3 py-1.5 mr-1 rounded-full border border-green-500/40 bg-green-500/10 hover:bg-green-500/25 transition-colors cursor-pointer"
             >
               See all →
             </Link>

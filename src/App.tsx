@@ -1,4 +1,13 @@
-import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
+import React, { useEffect } from 'react';
+import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
+
+/** Every navigation starts at the top — otherwise clicking "See all →"
+ *  mid-page lands on an unchanged-looking viewport and feels broken. */
+function ScrollToTop() {
+  const { pathname } = useLocation();
+  useEffect(() => { window.scrollTo({ top: 0, left: 0, behavior: 'auto' }); }, [pathname]);
+  return null;
+}
 import { AuthProvider } from './lib/auth';
 import { Navbar } from './components/layout/Navbar';
 import { Footer } from './components/layout/Footer';
@@ -24,6 +33,7 @@ export function App() {
     <AuthProvider>
       <Router>
         <div className="min-h-screen flex flex-col bg-[#0a0a0c] text-white selection:bg-rose-600 selection:text-white">
+          <ScrollToTop />
           <Navbar />
           <NotificationPopup />
           <PwaInstallBanner />

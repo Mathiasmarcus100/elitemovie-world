@@ -581,6 +581,26 @@ async function runSyncMovies(supabase: SupabaseClient | null, force = false): Pr
   // '100'/'150'/'200' each 190-250 titles unseen by the empty query).
   const num3Seeds: string[] = [];
   for (let n = 100; n <= 300; n += 10) num3Seeds.push(String(n));
+  // Measured 2026-12-12 via the live proxy against the 16,549-row DB:
+  // these common words unlock large unseen sha ranges (Revenge 175 new,
+  // Moon 182, Sun 159, Season 2 120, IX 114...) once the classic seeds
+  // are exhausted. Older/newer years and 325-1000 also measured positive.
+  const measuredSeeds: string[] = [
+    'II', 'IV', 'VI', 'IX', 'Season 2', 'Season 3',
+    'New', 'First', 'Last', 'World', 'Life', 'Time', 'Day', 'Year',
+    'Story', 'Tale', 'Legend', 'Power', 'Revenge', 'Return', 'Rise', 'Fall',
+    'Shadow', 'Fire', 'Water', 'Sky', 'Star', 'Moon', 'Sun', 'River',
+    'Island', 'Forest', 'Desert', 'Ocean', 'Land', 'Kingdom', 'Empire',
+    'Throne', 'Crown', 'Iron', 'Gold', 'Silver', 'Black', 'White', 'Red', 'Blue',
+    'America', 'American', 'English', 'Japan',
+    'Vj Sam', 'Vj Kevin', 'Vj Ozzy', 'Vj Lino', 'Vj Smith', 'Vj Prince',
+    '1000',
+    '1900', '1905', '1910', '1915', '1920', '1925', '1930', '1935', '1940',
+    '1945', '1950', '1955', '1960',
+    '2028', '2029', '2030', '2031', '2032', '2033', '2034', '2035', '2036',
+    '2037', '2038', '2039', '2040',
+  ];
+  for (let n = 325; n <= 1000; n += 25) measuredSeeds.push(String(n));
   const SEEDS = [
     '', 'q', 'x', 'z',
     '1965', '1970', '1975', '1980', '1985', '1990',
@@ -600,16 +620,22 @@ async function runSyncMovies(supabase: SupabaseClient | null, force = false): Pr
     'Vj Jingo', 'Vj Uncle', 'Vj Kriss', 'Vj Mosco', 'Vj Mark',
     ...numSeeds,
     ...num3Seeds,
+    ...measuredSeeds,
   ];
   // Per-minute slice mode: cron-job.org hits /api/cron every minute, so
   // each (non-force) run processes the NEXT slice of seeds instead of
-  // re-harvesting all ~160 seeds or skipping for 24h. 6 seeds/min ->
-  // full cycle in ~27 minutes, each run finishing in a few seconds.
+  // re-harvesting all seeds or skipping for 24h. 6 seeds/min; the seed
+  // list GREW past 200 on 2026-12-12 (measured productive terms), so the
+  // slice start advances by the stride coprime with the list length —
+  // a plain 6/min step can orbit only a divisor subset of seeds forever.
+  const gcd = (a: number, b: number): number => (b === 0 ? a : gcd(b, a % b));
+  let SLICE_STRIDE = 6;
+  while (SLICE_STRIDE < SEEDS.length && gcd(SLICE_STRIDE, SEEDS.length) !== 1) SLICE_STRIDE++;
   const SLICE_SIZE = 6;
   let seedsToRun = SEEDS;
   if (!force) {
     const epochMinute = Math.floor(Date.now() / 60000);
-    const sliceStart = (epochMinute * SLICE_SIZE) % SEEDS.length;
+    const sliceStart = (epochMinute * SLICE_STRIDE) % SEEDS.length;
     seedsToRun = Array.from({ length: SLICE_SIZE }, (_, i) => SEEDS[(sliceStart + i) % SEEDS.length]);
   }
   for (const q of seedsToRun) {
@@ -688,6 +714,7 @@ async function runSyncMovies(supabase: SupabaseClient | null, force = false): Pr
     success: true,
     task: 'sync-movies',
     mode: force ? 'full' : 'slice',
+    slice_stride: SLICE_STRIDE,
     seeds_run: seedsToRun,
     seeds_total: SEEDS.length,
     records_processed: uniqueMap.size,

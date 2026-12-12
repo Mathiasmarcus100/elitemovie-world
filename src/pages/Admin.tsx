@@ -249,7 +249,7 @@ export const Admin: React.FC = () => {
       localStorage.setItem('ew_free_grants', JSON.stringify(grants));
     } catch { /* ignore */ }
 
-    setUsersList(prev => prev.map(u => (u.id === targetId ? { ...u, free_access: true } : u)));
+    setUsersList(prev => prev.map(u => (u.id === targetId ? { ...u, free_access: true, has_active_free_grant: true, active_granted_by_admin: true } : u)));
     setGrantMsg(`✓ Free ${grantPlan} subscription granted to user: ${targetId}`);
     setGrantUserId('');
   };

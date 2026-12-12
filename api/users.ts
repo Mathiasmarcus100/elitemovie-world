@@ -133,26 +133,42 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       }
 
       const now = Date.now();
-      const activeSubByUser = new Map<string, Record<string, unknown>>();
+      const activeSubsByUser = new Map<string, Record<string, unknown>[]>();
       for (const s of subsRes.data || []) {
+        if (s.status !== 'active') continue;
+        if (!(new Date(String(s.expires_at)).getTime() > now)) continue;
         const uid = String(s.user_id);
-        if (
-          !activeSubByUser.has(uid) &&
-          s.status === 'active' &&
-          new Date(String(s.expires_at)).getTime() > now
-        ) {
-          activeSubByUser.set(uid, s);
-        }
+        const list = activeSubsByUser.get(uid) || [];
+        list.push(s);
+        activeSubsByUser.set(uid, list);
       }
 
       const users = Array.from(profileById.values()).map((p: Record<string, unknown>) => {
-        const sub = activeSubByUser.get(String(p.id));
+        const subs = activeSubsByUser.get(String(p.id)) || [];
+        // Display plan: prefer the latest-expiring PAID plan; otherwise any
+        // active plan. Free-grant detection below scans ALL active subs, so
+        // an admin-granted free sub is never hidden behind a paid one.
+        const paidSubs = subs.filter((x) => Number(x.amount ?? -1) > 0);
+        const displaySub = (paidSubs.length ? paidSubs : subs).sort(
+          (a, b) => new Date(String(b.expires_at)).getTime() - new Date(String(a.expires_at)).getTime()
+        )[0];
         return {
           ...p,
-          active_plan: sub ? String(sub.plan) : 'free',
-          active_amount: sub ? Number(sub.amount ?? -1) : null,
-          active_granted_by_admin: sub ? !!sub.granted_by_admin : false,
-          subscription_expires_at: sub ? String(sub.expires_at) : null,
+          active_plan: displaySub ? String(displaySub.plan) : 'free',
+          active_amount: displaySub ? Number(displaySub.amount ?? -1) : null,
+          active_granted_by_admin: subs.some((x) => !!x.granted_by_admin),
+          has_active_free_grant: subs.some(
+            (x) => !!x.granted_by_admin || Number(x.amount ?? -1) === 0
+          ),
+          active_free_grants: subs
+            .filter((x) => !!x.granted_by_admin || Number(x.amount ?? -1) === 0)
+            .map((x) => ({
+              plan: String(x.plan),
+              amount: Number(x.amount ?? -1),
+              granted_by_admin: !!x.granted_by_admin,
+              expires_at: x.expires_at ? String(x.expires_at) : null,
+            })),
+          subscription_expires_at: displaySub ? String(displaySub.expires_at) : null,
         };
       });
 

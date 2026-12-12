@@ -42,6 +42,10 @@ export interface UserProfile {
   free_access?: boolean;
   free_access_granted_at?: string;
   active_plan?: string;
+  active_amount?: number | null;
+  active_granted_by_admin?: boolean;
+  has_active_free_grant?: boolean;
+  active_free_grants?: Array<{ plan: string; amount: number; granted_by_admin: boolean; expires_at?: string | null }>;
   subscription_expires_at?: string | null;
 }
 

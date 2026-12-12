@@ -2,25 +2,38 @@ import { Movie } from './movie-api-types';
 
 export interface RawCatalogMovie {
   id?: number | string;
+  external_movie_id?: string;
   series_code?: string;
   slug?: string;
   title: string;
   vj?: string;
+  vj_name?: string;
   category_id?: string | number;
   category_name?: string;
+  genre?: string[] | string;
   duration?: string;
+  duration_minutes?: number;
   size?: string;
   image?: string;
+  poster_url?: string;
   backdrop?: string;
+  backdrop_url?: string;
   playingurl?: string;
   streamurl?: string;
+  stream_url?: string;
+  release_year?: number;
+  rating?: number;
   description?: string;
   type?: string;
   media_type?: string;
   is_series?: boolean;
+  is_featured?: boolean;
+  is_trending?: boolean;
   quality?: string;
   timestamp?: string;
-  episodes?: Array<{ playingurl?: string; streamurl?: string }>;
+  last_synced_at?: string;
+  created_at?: string;
+  episodes?: Array<{ playingurl?: string; streamurl?: string; stream_url?: string }>;
 }
 
 const CATEGORY_GENRE_MAP: Record<string, string[]> = {
@@ -109,15 +122,19 @@ export function mapRawToMovie(raw: RawCatalogMovie): Movie {
     if (h > 0 || m > 0) durationMins = h * 60 + m;
   }
 
-  const rawId = raw.id ?? raw.series_code ?? raw.slug ?? stableNumericHash(raw.title || 'movie');
+  const rawId = raw.id ?? raw.external_movie_id ?? raw.series_code ?? raw.slug ?? stableNumericHash(raw.title || 'movie');
   const extId = String(rawId);
   const numForRating = !isNaN(Number(rawId)) ? Number(rawId) : stableNumericHash(extId);
   const year = inferReleaseYear(raw);
 
-  const firstEpUrl = raw.episodes?.[0]?.playingurl || raw.episodes?.[0]?.streamurl;
-  const streamUrl = raw.playingurl || raw.streamurl || firstEpUrl;
+  const firstEpUrl = raw.episodes?.[0]?.playingurl || raw.episodes?.[0]?.streamurl || raw.episodes?.[0]?.stream_url;
+  const streamUrl = raw.playingurl || raw.streamurl || raw.stream_url || firstEpUrl;
 
   const fallbackPoster = 'https://images.unsplash.com/photo-1536440136628-849c177e76a1?q=80&w=600&auto=format&fit=crop';
+
+  // Cached DB rows carry genre[]/release_year/rating/duration_minutes directly.
+  const dbGenres = Array.isArray(raw.genre) ? raw.genre : (typeof raw.genre === 'string' ? raw.genre.split(/[,/]/).map(s => s.trim()).filter(Boolean) : []);
+  const finalGenres = dbGenres.length > 0 ? dbGenres : genres;
 
   return {
     id: `ew-${extId}`,
@@ -125,18 +142,18 @@ export function mapRawToMovie(raw: RawCatalogMovie): Movie {
     title: raw.title || 'Untitled Translation',
     description:
       raw.description ||
-      `High-energy Luganda translation spiced up by ${raw.vj || 'Ugandan VJ'} on EliteWatch.`,
-    poster_url: raw.image || fallbackPoster,
-    backdrop_url: raw.backdrop || raw.image || fallbackPoster,
-    release_year: year,
-    rating: parseFloat((7.4 + (numForRating % 25) / 10).toFixed(1)),
-    genre: genres,
-    vj_name: raw.vj || 'VJ Junior',
-    duration_minutes: durationMins,
+      `High-energy Luganda translation spiced up by ${raw.vj || raw.vj_name || 'Ugandan VJ'} on EliteWatch.`,
+    poster_url: raw.image || raw.poster_url || fallbackPoster,
+    backdrop_url: raw.backdrop || raw.backdrop_url || raw.image || raw.poster_url || fallbackPoster,
+    release_year: raw.release_year && raw.release_year >= 1990 ? raw.release_year : year,
+    rating: typeof raw.rating === 'number' && raw.rating > 0 ? raw.rating : parseFloat((7.4 + (numForRating % 25) / 10).toFixed(1)),
+    genre: finalGenres,
+    vj_name: raw.vj || raw.vj_name || 'VJ Junior',
+    duration_minutes: raw.duration_minutes && raw.duration_minutes > 0 ? raw.duration_minutes : durationMins,
     stream_url: streamUrl,
     type: raw.is_series || raw.type?.toLowerCase() === 'series' || raw.media_type?.toLowerCase() === 'series' || Boolean(raw.episodes?.length) ? 'series' : 'movie',
-    is_featured: numForRating % 5 === 0,
-    is_trending: true,
+    is_featured: typeof raw.is_featured === 'boolean' ? raw.is_featured : numForRating % 5 === 0,
+    is_trending: typeof raw.is_trending === 'boolean' ? raw.is_trending : true,
     timestamp: raw.timestamp,
     external_metadata: raw.size ? { size: raw.size, quality: raw.quality } : undefined,
   };

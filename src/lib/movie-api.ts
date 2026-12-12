@@ -69,74 +69,94 @@ class MovieApiClient {
   /**
    * Fetch all movies from live API (additive — does NOT delete existing)
    */
+  // Local persistence: repeat visits render instantly from localStorage;
+  // the server cache (source=cache) refreshes in as few requests as possible.
+  private static LS_KEY = 'ew_catalog_v2';
+  private static LS_MAX = 4000; // keep under typical 5MB quota with descriptions trimmed
+
+  private persistLocal() {
+    try {
+      const slim = this.masterCatalog.slice(0, MovieApiClient.LS_MAX).map(m => ({
+        external_movie_id: m.external_movie_id, title: m.title, description: (m.description || '').slice(0, 240),
+        poster_url: m.poster_url, backdrop_url: m.backdrop_url, release_year: m.release_year, rating: m.rating,
+        genre: m.genre, vj_name: m.vj_name, duration_minutes: m.duration_minutes, stream_url: m.stream_url,
+        type: m.type, timestamp: m.timestamp,
+      }));
+      localStorage.setItem(MovieApiClient.LS_KEY, JSON.stringify(slim));
+    } catch { /* quota/unavailable — ignore */ }
+  }
+
+  private loadLocal(): number {
+    try {
+      const raw = localStorage.getItem(MovieApiClient.LS_KEY);
+      if (!raw) return 0;
+      const arr = JSON.parse(raw) as Movie[];
+      if (!Array.isArray(arr)) return 0;
+      return this.addMovies(arr);
+    } catch { return 0; }
+  }
+
+  /**
+   * Fast load path (replaces the old 150-seed sequential crawl):
+   *  1. localStorage snapshot (if any) — instant
+   *  2. ONE source=cache page from Supabase via /api/movies (DB-backed, paged)
+   *  3. Background: a small rotating slice of live seeds (2-3 per load,
+   *     persisted server-side by the proxy's write-through upsert) so the
+   *     DB cache keeps growing without blocking first paint.
+   */
   async fetchFromApi(): Promise<{ added: number; total: number }> {
-    let added = 0;
+    let added = this.loadLocal();
 
-    // Fetch via serverless proxy. Upstream caps each /search window at
-    // ~250-430 and has no real pagination, so a single empty query only
-    // ever surfaces the same first slice. Keyword "seeds" unlock distinct
-    // slices — merging a batch of them yields thousands of titles
-    // (verified: 50 seeds ≈ 5,390 unique vs 499 bundled legacy rows).
-    // Sequential to stay gentle on the upstream API; each fetch is
-    // additive (dedupe by sha id) so re-runs are harmless.
-    // Expanded vocabulary (measured via live proxy 2026-12-12):
-    // single letters a-z are nearly useless (same default slice, fresh≈0)
-    // except q/x/z. Two-digit numbers 10-99 are rich: each returns ~430
-    // with 100-300 fresh titles. Combined with years, title words and VJ
-    // names this approaches the full 40,172 upstream catalogue.
-    const nums: string[] = [];
-    for (let n = 10; n <= 99; n++) nums.push(String(n));
-    const seeds = [
-      '', 'q', 'x', 'z',
-      '1995', '1998', '1999', '2000', '2005', '2010', '2015',
-      '2019', '2020', '2021', '2022', '2023', '2024', '2025', '2026',
-      'the', 'and', 'of', 'in', 'to', 'is', 'was', 'for', 'on', 'with',
-      'Man', 'Woman', 'Girl', 'Boy', 'King', 'Queen', 'War', 'Heart', 'Love',
-      'Night', 'Death', 'Blood', 'Dark', 'City', 'Lost', 'Secret', 'Home',
-      'Family', 'Journey', 'Mission', 'Escape', 'Battle', 'Army', 'Police',
-      'Action', 'Horror', 'Romance', 'Thriller', 'Comedy', 'Crime',
-      'Vj Junior', 'Vj Emmy', 'Vj Ice P', 'Vj Nelly', 'Vj Ulio', 'Vj Soul',
-      'Vj Jingo', 'Vj Uncle', 'Vj Kriss', 'Vj Mosco', 'Vj Mark',
-      ...nums,
-    ];
-    // First paint uses the highest-yield seeds; the long tail (numbers
-    // 10-99 etc.) keeps hydrating in the background so first load stays
-    // fast while coverage keeps growing toward the full catalogue.
-    const SYNC_SEED_LIMIT = 50;
-    for (const q of seeds.slice(0, SYNC_SEED_LIMIT)) {
-      try {
-        const url = q ? `/api/movies?q=${encodeURIComponent(q)}&limit=250` : `/api/movies?limit=250`;
-        const proxyRes = await fetch(url, { signal: AbortSignal.timeout(9000) });
-        if (proxyRes.ok) {
-          const json = await proxyRes.json();
-          if (Array.isArray(json.data) && json.data.length > 0) {
-            added += this.addMovies((json.data as RawCatalogMovie[]).map(mapRawToMovie));
-          }
+    try {
+      const res = await fetch('/api/movies?source=cache&limit=1000&page=1', { signal: AbortSignal.timeout(8000) });
+      if (res.ok) {
+        const json = await res.json();
+        if (Array.isArray(json.data) && json.data.length > 0) {
+          added += this.addMovies((json.data as RawCatalogMovie[]).map(mapRawToMovie));
         }
-      } catch {
-        /* continue */
       }
-    }
+    } catch { /* offline — bundled/local catalog still renders */ }
 
-    // Background tail hydration (fire-and-forget, dedupe makes it safe).
-    const tail = seeds.slice(SYNC_SEED_LIMIT);
-    if (tail.length > 0) {
-      (async () => {
-        for (const q of tail) {
-          try {
-            const url = `/api/movies?q=${encodeURIComponent(q)}&limit=250`;
-            const res = await fetch(url, { signal: AbortSignal.timeout(9000) });
-            if (res.ok) {
-              const json = await res.json();
-              if (Array.isArray(json.data) && json.data.length > 0) {
-                this.addMovies((json.data as RawCatalogMovie[]).map(mapRawToMovie));
-              }
+    this.persistLocal();
+
+    // Background refresh: rotate through seeds by day so repeated visits
+    // gradually widen coverage. Rotating index = day-of-year % seeds.length.
+    (async () => {
+      const nums: string[] = [];
+      for (let n = 10; n <= 99; n++) nums.push(String(n));
+      const seeds = [
+        '', 'q', 'x', 'z',
+        '1995', '1998', '1999', '2000', '2005', '2010', '2015',
+        '2019', '2020', '2021', '2022', '2023', '2024', '2025', '2026',
+        'the', 'and', 'of', 'in', 'to', 'is', 'was', 'for', 'on', 'with',
+        'Man', 'Woman', 'Girl', 'Boy', 'King', 'Queen', 'War', 'Heart', 'Love',
+        'Night', 'Death', 'Blood', 'Dark', 'City', 'Lost', 'Secret', 'Home',
+        'Family', 'Journey', 'Mission', 'Escape', 'Battle', 'Army', 'Police',
+        'Action', 'Horror', 'Romance', 'Thriller', 'Comedy', 'Crime',
+        'Vj Junior', 'Vj Emmy', 'Vj Ice P', 'Vj Nelly', 'Vj Ulio', 'Vj Soul',
+        'Vj Jingo', 'Vj Uncle', 'Vj Kriss', 'Vj Mosco', 'Vj Mark',
+        ...nums,
+      ];
+      const day = Math.floor(Date.now() / 86400000);
+      const start = (day * 3) % seeds.length;
+      const batch = [0, 1, 2].map(i => seeds[(start + i) % seeds.length]);
+      let dirty = false;
+      for (const q of batch) {
+        try {
+          const url = q ? `/api/movies?q=${encodeURIComponent(q)}&limit=250` : `/api/movies?limit=250`;
+          const r = await fetch(url, { signal: AbortSignal.timeout(9000) });
+          if (r.ok) {
+            const j = await r.json();
+            if (Array.isArray(j.data) && j.data.length > 0) {
+              this.addMovies((j.data as RawCatalogMovie[]).map(mapRawToMovie));
+              dirty = true;
             }
-          } catch { /* continue */ }
-          await new Promise(r => setTimeout(r, 60));
-        }
-      })();
-    }
+          }
+        } catch { /* continue */ }
+        await new Promise(r2 => setTimeout(r2, 80));
+      }
+      if (dirty) this.persistLocal();
+    })();
 
     return { added, total: this.masterCatalog.length };
   }

@@ -1,8 +1,57 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { createClient } from '@supabase/supabase-js';
 
+// Write-through persistence: every live upstream window we serve is also
+// upserted into the Supabase `movies` cache, so client traffic itself
+// fills the DB (previously only the daily cron wrote, and it capped small).
+// Fire-and-forget: never blocks or fails the response.
+function persistMovies(movies: Array<Record<string, any>>) {
+  const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
+  const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_ANON_KEY;
+  if (!supabaseUrl || !supabaseKey || movies.length === 0) return;
+  try {
+    const supabase = createClient(supabaseUrl, supabaseKey, { auth: { persistSession: false } });
+    const CATGENRE: Record<string, string[]> = { '1': ['Action'], '2': ['Horror'], '5': ['Thriller', 'Mystery'], '7': ['Fantasy', 'Adventure'], '9': ['Comedy'], '12': ['Crime', 'Mystery'], '13': ['Adventure', 'Family'], '14': ['Sci Fi'], '15': ['Romance'], '17': ['Drama'], '18': ['Biography', 'Drama'], '19': ['Thriller', 'Action'], '20': ['Animation'], '25': ['Drama'], '26': ['Documentary'] };
+    const rows = movies.map((m: any) => {
+      const catId = m.category_id !== undefined ? String(m.category_id) : '';
+      let genre: string[] = CATGENRE[catId] || [];
+      if (genre.length === 0 && m.category_name) {
+        genre = String(m.category_name).split(/[/&,]/).map((s: string) => s.trim()).filter(Boolean);
+      }
+      if (genre.length === 0) genre = m.is_series ? ['Drama', 'Series'] : ['Action'];
+      let durMins: number | null = null;
+      if (m.duration) {
+        const h = parseInt(String(m.duration).match(/(\d+)\s*h/i)?.[1] || '0', 10);
+        const mn = parseInt(String(m.duration).match(/(\d+)\s*m/i)?.[1] || '0', 10);
+        if (h > 0 || mn > 0) durMins = h * 60 + mn;
+      }
+      const isSeries = !!(m.is_series || String(m.type || '').toLowerCase() === 'series' || String(m.media_type || '').toLowerCase() === 'series');
+      return {
+        external_movie_id: String(m.id || m.series_code || ''),
+        title: m.title || 'Untitled',
+        description: m.description || '',
+        poster_url: m.image || m.poster_url || '',
+        backdrop_url: m.backdrop || m.backdrop_url || m.image || m.poster_url || '',
+        genre,
+        vj_name: m.vj || m.vj_name || 'VJ Junior',
+        duration_minutes: durMins,
+        stream_url: m.playingurl || m.streamurl || m.stream_url || '',
+        type: isSeries ? 'series' : 'movie',
+        last_synced_at: new Date().toISOString(),
+      };
+    }).filter(r => r.external_movie_id && r.title);
+    if (rows.length === 0) return;
+    // chunked, best-effort
+    (async () => {
+      for (let i = 0; i < rows.length; i += 500) {
+        try { await supabase.from('movies').upsert(rows.slice(i, i + 500), { onConflict: 'external_movie_id', ignoreDuplicates: false }); } catch { /* ignore */ }
+      }
+    })();
+  } catch { /* ignore */ }
+}
+
 export default async function handler(req: VercelRequest, res: VercelResponse) {
-  const { q, search, genre, vj, type, limit } = req.query;
+  const { q, search, genre, vj, type, limit, source } = req.query;
   const searchTerm = String(q || search || '').trim();
   const baseUrl = (process.env.MOVIE_API_BASE_URL || 'https://movie-api.shacks.tech').replace(/\/+$/, '');
   const apiKey = process.env.MOVIE_API_KEY;
@@ -19,6 +68,28 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   // offset/page are ignored upstream, so we only forward q/type/limit.
   const askedLimit = Number(limit);
   const upstreamLimit = Number.isFinite(askedLimit) && askedLimit > 0 ? Math.min(250, askedLimit) : 250;
+  // ?source=cache — serve ONLY from Supabase (fast first paint). The client
+  // uses this for its initial load, then refreshes live in the background.
+  if (source === 'cache') {
+    const cacheOnlyLimit = Number.isFinite(askedLimit) && askedLimit > 0 ? Math.min(2000, askedLimit) : 1000;
+    const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
+    const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_ANON_KEY;
+    if (supabaseUrl && supabaseKey) {
+      try {
+        const supabase = createClient(supabaseUrl, supabaseKey, { auth: { persistSession: false } });
+        const page = Math.max(1, Number(req.query.page) || 1);
+        const from = (page - 1) * cacheOnlyLimit;
+        let query = supabase.from('movies').select('*', { count: 'exact' }).order('last_synced_at', { ascending: false }).range(from, from + cacheOnlyLimit - 1);
+        if (searchTerm) query = query.ilike('title', `%${searchTerm}%`);
+        if (genre && typeof genre === 'string' && genre !== 'All') query = query.contains('genre', [genre]);
+        if (vj && typeof vj === 'string' && vj !== 'All VJs') query = query.ilike('vj_name', `%${vj.replace(/^vj\s+/i, '')}%`);
+        if (type && typeof type === 'string' && type !== 'all') query = query.eq('type', type);
+        const { data, count } = await query;
+        return res.status(200).json({ success: true, source: 'cached_db', total: count ?? (data?.length || 0), page, page_size: cacheOnlyLimit, data: data || [] });
+      } catch { /* fall through */ }
+    }
+    return res.status(200).json({ success: true, source: 'cached_db', total: 0, page: 1, page_size: cacheOnlyLimit, data: [] });
+  }
   const typeParam = typeof type === 'string' && (type === 'movie' || type === 'series') ? type : '';
 
   const qs = new URLSearchParams();
@@ -55,6 +126,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       });
 
       if (movies.length > 0) {
+        persistMovies(movies as Array<Record<string, any>>);
         return res.status(200).json({
           success: true,
           source: 'live_api',

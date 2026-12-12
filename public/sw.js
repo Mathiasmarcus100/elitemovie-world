@@ -3,7 +3,7 @@
    Vercel deploy is picked up immediately; hashed static assets are
    cache-first. Video/stream/download and Range requests are NEVER cached.
    Bump CACHE_VERSION to force-clear old caches on a breaking change. */
-const CACHE_VERSION = 'ew-v1';
+const CACHE_VERSION = 'ew-v2';
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 const OFFLINE_URL = '/offline.html';
@@ -11,7 +11,19 @@ const PRECACHE = [OFFLINE_URL, '/manifest.webmanifest', '/icons/icon-192.png', '
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(STATIC_CACHE).then((cache) => cache.addAll(PRECACHE)).then(() => self.skipWaiting())
+    (async () => {
+      const cache = await caches.open(STATIC_CACHE);
+      // Cache each URL independently: one 404 must never fail the whole install.
+      await Promise.allSettled([
+        ...PRECACHE.map((u) => cache.add(u)),
+        // Cache the app shell so a later network hiccup can fall back to the
+        // real app instead of the offline page. Best-effort only.
+        fetch('/index.html').then(async (res) => {
+          if (res.ok) await cache.put('/index.html', res.clone());
+        }).catch(() => {}),
+      ]);
+      await self.skipWaiting();
+    })()
   );
 });
 
@@ -54,7 +66,7 @@ self.addEventListener('fetch', (event) => {
           const fresh = await fetch(request);
           if (fresh.ok && (url.pathname === '/api/movies' || url.pathname === '/api/movie-details')) {
             const copy = fresh.clone();
-            const cache = await caches.open('ew-v1-api');
+            const cache = await caches.open(`${CACHE_VERSION}-api`);
             cache.put(request, copy);
           }
           return fresh;
@@ -68,19 +80,32 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Navigations (SPA routes): network-first so new deploys apply at once; offline -> cached shell/offline page.
+  // Navigations (SPA routes): network-first so new deploys apply at once.
+  // On failure: retry once (transient PC network hiccups are common), then
+  // fall back to the cached app shell. The offline page is a LAST resort only
+  // when nothing is cached yet — never the first response to a blip.
   if (request.mode === 'navigate') {
     event.respondWith(
       (async () => {
-        try {
-          return await fetch(request);
-        } catch {
-          const cachedHtml = await caches.match('/index.html');
-          if (cachedHtml) return cachedHtml;
-          const offline = await caches.match(OFFLINE_URL);
-          if (offline) return offline;
-          return new Response('You are offline.', { headers: { 'Content-Type': 'text/plain' } });
+        const cache = await caches.open(STATIC_CACHE);
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            const fresh = await fetch(request);
+            if (fresh.ok) {
+              // Keep the cached shell fresh for offline fallback (SPA shell is
+              // the same for every route).
+              try { await cache.put('/index.html', fresh.clone()); } catch { /* quota */ }
+            }
+            return fresh;
+          } catch {
+            if (attempt === 0) await new Promise((r) => setTimeout(r, 800));
+          }
         }
+        const cachedHtml = await caches.match('/index.html');
+        if (cachedHtml) return cachedHtml;
+        const offline = await caches.match(OFFLINE_URL);
+        if (offline) return offline;
+        return new Response('You are offline.', { headers: { 'Content-Type': 'text/plain' } });
       })()
     );
     return;

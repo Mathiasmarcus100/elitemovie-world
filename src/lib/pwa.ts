@@ -113,9 +113,20 @@ export function registerServiceWorker(): void {
       });
       // Periodic + on-focus/online checks so installed apps update automatically.
       const check = () => { reg.update().catch(() => { /* offline */ }); };
-      document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
-      window.addEventListener('online', check);
-      window.addEventListener('focus', check);
+      // Recovery: if a transient network blip ever landed the user on the
+      // service-worker offline page, reload back into the app as soon as
+      // connectivity returns (online event / regaining focus / tab visible).
+      const recover = () => {
+        try {
+          const text = document.body?.innerText || '';
+          if (/you are offline/i.test(text) && !document.querySelector('video')) {
+            window.location.reload();
+          }
+        } catch { /* ignore */ }
+      };
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) { check(); recover(); } });
+      window.addEventListener('online', () => { check(); recover(); });
+      window.addEventListener('focus', () => { check(); recover(); });
     } catch {
       /* SW registration must never break the app */
     }

@@ -419,7 +419,29 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         if (sErr) return res.status(500).json({ success: false, message: `Profile updated but subscription cancel failed: ${sErr.message}` });
       }
 
-      return res.status(200).json({ success: true, action, targetId, username: target.username, message: 'Free access revoked.' });
+      // Report what REMAINS, so the admin UI can be honest: if the user
+      // still holds an active granted sub (e.g. a legacy row the filter
+      // above somehow missed), say so instead of claiming success.
+      const { data: remaining } = await supabase
+        .from('subscriptions')
+        .select('id, plan, amount, granted_by_admin, expires_at')
+        .eq('user_id', targetId)
+        .eq('status', 'active');
+      const remainingGranted = (remaining || []).filter(
+        (s: { granted_by_admin?: boolean | null; amount?: number | null }) => !!s.granted_by_admin || Number(s.amount ?? 0) === 0
+      );
+      return res.status(200).json({
+        success: true,
+        action,
+        targetId,
+        username: target.username,
+        cancelled_subs: grantedIds.length,
+        remaining_active_subs: remaining || [],
+        remaining_granted_subs: remainingGranted.length,
+        message: remainingGranted.length > 0
+          ? `Free flag cleared and ${grantedIds.length} granted sub(s) cancelled, but ${remainingGranted.length} granted sub(s) still ACTIVE — see remaining_active_subs.`
+          : 'Free access revoked.',
+      });
     }
 
     if (action === 'set-plan-prices' || action === 'set-plan-status') {

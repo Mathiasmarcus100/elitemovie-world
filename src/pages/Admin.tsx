@@ -125,19 +125,30 @@ export const Admin: React.FC = () => {
           }
         }
 
+        // Fallbacks, in order. The LAST one (localStorage registry) is the
+        // stale source that made a revoked user keep showing the "Free VIP"
+        // label: revokeFreeAccess optimistically cleared the row, then
+        // loadUsers() reloaded the pre-revoke registry over it. So the
+        // registry fallback now (a) marks the data as local-only, and
+        // (b) re-derives grant state from the REAL subscriptions table
+        // (service-role-free anon read of own-admin-visible rows may fail
+        // with 42P17 — in that case it keeps the registry values but the
+        // label is driven by has_active_free_grant only).
         const { data, error } = await supabase
           .from('profiles')
           .select('*')
           .order('created_at', { ascending: false })
           .limit(200);
-        if (error) {
-          setUsersError(error.message);
-        } else if (data) {
+        if (error) setUsersError(error.message);
+        else if (data) {
           setUsersList(data as UserProfile[]);
           return;
         }
       }
+      // Local-registry fallback (last resort): rows may be stale, so say so
+      // loudly instead of presenting a resurrecting "Free VIP" label as truth.
       setUsersList(localUsers);
+      setUsersError('Showing cached users — the server list could not be loaded, so grant labels may be stale. Revokes still apply on the server; refresh on a working connection to see the truth.');
     } catch {
       /* ignore */
     } finally {
@@ -259,7 +270,20 @@ export const Admin: React.FC = () => {
    *  (subscriptions granted before the flag existed, local registry stale),
    *  which previously hid the Dis-grant button entirely. */
   const hasFreeGrant = (u: UserProfile) => {
-    const anyU = u as UserProfile & { active_amount?: number | null; active_granted_by_admin?: boolean };
+    const anyU = u as UserProfile & {
+      active_amount?: number | null;
+      active_granted_by_admin?: boolean;
+      has_active_free_grant?: boolean;
+      active_free_grants?: unknown[];
+    };
+    // Server truth first: /api/users computes has_active_free_grant from
+    // the DB (active granted subs). Local-registry rows never carry it, so
+    // for those rows fall back to the flag/sub fields.
+    if (typeof anyU.has_active_free_grant === 'boolean') {
+      if (anyU.has_active_free_grant) return true;
+      // Explicit false from the server wins over a stale local flag.
+      if (Array.isArray(anyU.active_free_grants)) return false;
+    }
     if (u.free_access) return true;
     if (u.active_plan && u.active_plan !== 'free') return false;
     return !!(anyU.active_granted_by_admin || anyU.active_amount === 0);

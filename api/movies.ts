@@ -12,6 +12,17 @@ function persistMovies(movies: Array<Record<string, any>>) {
   try {
     const supabase = createClient(supabaseUrl, supabaseKey, { auth: { persistSession: false } });
     const CATGENRE: Record<string, string[]> = { '1': ['Action'], '2': ['Horror'], '5': ['Thriller', 'Mystery'], '7': ['Fantasy', 'Adventure'], '9': ['Comedy'], '12': ['Crime', 'Mystery'], '13': ['Adventure', 'Family'], '14': ['Sci Fi'], '15': ['Romance'], '17': ['Drama'], '18': ['Biography', 'Drama'], '19': ['Thriller', 'Action'], '20': ['Animation'], '25': ['Drama'], '26': ['Documentary'] };
+    // Upstream adult category IDs / keywords we never ingest.
+    const ADULT_BLOCKED_CATEGORIES: Set<string> = new Set(['3','4','6','8','10','11','16','21','22','23','24','27','28','29','30']);
+    const ADULT_KEYWORDS: string[] = ['adult','xxx','porn','erotic','sex','nude','nsfw','18+','r18'];
+    const isAdult = (m: any): boolean => {
+      const catId = m.category_id !== undefined ? String(m.category_id) : '';
+      const catName = String(m.category_name || '').toLowerCase();
+      const title = String(m.title || '').toLowerCase();
+      if (ADULT_BLOCKED_CATEGORIES.has(catId)) return true;
+      if (ADULT_KEYWORDS.some(k => catName.includes(k) || title.includes(k))) return true;
+      return false;
+    };
     const rows = movies.map((m: any) => {
       const catId = m.category_id !== undefined ? String(m.category_id) : '';
       let genre: string[] = CATGENRE[catId] || [];
@@ -39,7 +50,7 @@ function persistMovies(movies: Array<Record<string, any>>) {
         type: isSeries ? 'series' : 'movie',
         last_synced_at: new Date().toISOString(),
       };
-    }).filter(r => r.external_movie_id && r.title);
+    }).filter(r => r.external_movie_id && r.title && !isAdult(r));
     if (rows.length === 0) return;
     // chunked, best-effort
     (async () => {

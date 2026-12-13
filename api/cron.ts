@@ -564,6 +564,13 @@ async function runSyncMovies(supabase: SupabaseClient | null, force = false): Pr
     'Referer': `${baseUrl}/`,
   };
   if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
+  // Upstream adult category IDs / keywords we never ingest.
+  const ADULT_BLOCKED_CATEGORIES: Set<string> = new Set([
+    '3', '4', '6', '8', '10', '11', '16', '21', '22', '23', '24', '27', '28', '29', '30',
+  ]);
+  const ADULT_KEYWORDS: string[] = [
+    'adult', 'xxx', 'porn', 'erotic', 'sex', 'nude', 'nsfw', '18+', 'r18',
+  ];
 
   const collected: RawUpstreamItem[] = [];
   const upstreamStatus: Record<string, string> = {};
@@ -668,7 +675,10 @@ async function runSyncMovies(supabase: SupabaseClient | null, force = false): Pr
         ...(json.movies || []),
         ...(json.series || []).map((s: RawUpstreamItem) => ({ ...s, is_series: true })),
       ];
-      collected.push(...items);
+      for (const it of items) {
+        if (isAdultUpstreamItem(it)) continue;
+        collected.push(it);
+      }
       await new Promise(res => setTimeout(res, 150));
     } catch (e) {
       upstreamStatus[q || '(empty)'] = `ERR:${(e as Error)?.message || 'fetch_failed'}`;
@@ -677,6 +687,12 @@ async function runSyncMovies(supabase: SupabaseClient | null, force = false): Pr
 
   const uniqueMap = new Map<string, RawUpstreamItem>();
   for (const item of collected) {
+    // Exclude adult (18+) items: blocked category ids and adult keywords.
+    const catId = item.category_id ? String(item.category_id) : '';
+    const catName = item.category_name ? String(item.category_name).toLowerCase() : '';
+    const title = item.title ? String(item.title).toLowerCase() : '';
+    if (ADULT_BLOCKED_CATEGORIES.has(catId)) continue;
+    if (ADULT_KEYWORDS.some((k) => catName.includes(k) || title.includes(k))) continue;
     const extId = String(item.id ?? item.series_code ?? item.slug ?? '');
     if (extId && item.title) uniqueMap.set(extId, item);
   }

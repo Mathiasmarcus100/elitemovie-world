@@ -412,9 +412,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         .filter((s: { amount?: number | null; granted_by_admin?: boolean | null }) => !!s.granted_by_admin || Number(s.amount ?? 0) === 0)
         .map((s: { id: string }) => s.id);
       if (grantedIds.length > 0) {
+        // DB check constraint subscriptions_status_check allows only
+        // ('active','expired','canceled','pending') — single-L 'canceled',
+        // NOT 'cancelled'. The double-L spelling made every revoke fail
+        // ('violates check constraint subscriptions_status_check') AFTER
+        // the profile flag had already been cleared, leaving Tester with
+        // a still-active granted sub behind a cleared flag.
         const { error: sErr } = await supabase
           .from('subscriptions')
-          .update({ status: 'cancelled' })
+          .update({ status: 'canceled', expires_at: new Date().toISOString() })
           .in('id', grantedIds);
         if (sErr) return res.status(500).json({ success: false, message: `Profile updated but subscription cancel failed: ${sErr.message}` });
       }

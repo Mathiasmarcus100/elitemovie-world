@@ -386,7 +386,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (target.role === 'admin') {
         return res.status(400).json({ success: false, message: 'Admins always have access — demote them first if needed.' });
       }
-      // Remove the free flag and cancel admin-granted (amount=0) subscriptions.
+      // Remove the free flag and cancel admin-granted subscriptions.
       // Paid subscriptions are NOT touched. The user keeps browsing the
       // catalogue; Play + Download lock again immediately.
       const { error: pErr } = await supabase
@@ -395,13 +395,29 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         .eq('id', targetId);
       if (pErr) return res.status(500).json({ success: false, message: `Failed to update profile: ${pErr.message}` });
 
-      const { error: sErr } = await supabase
+      // Cancel EVERY active admin-granted sub. The previous filter
+      // (amount = 0) missed granted subs whose amount column drifted
+      // (e.g. NULL), leaving the target user with a still-active granted
+      // subscription in the DB — the reported "Dis-grant refused" bug.
+      // grantees are identified by granted_by_admin; amount=0 rows that
+      // predate that flag are also cancelled. Paid subs (amount > 0 and
+      // not admin-granted) are never touched.
+      const { data: activeSubs, error: listErr } = await supabase
         .from('subscriptions')
-        .update({ status: 'cancelled' })
+        .select('id, amount, granted_by_admin')
         .eq('user_id', targetId)
-        .eq('status', 'active')
-        .eq('amount', 0);
-      if (sErr) return res.status(500).json({ success: false, message: `Profile updated but subscription cancel failed: ${sErr.message}` });
+        .eq('status', 'active');
+      if (listErr) return res.status(500).json({ success: false, message: `Profile updated but reading subscriptions failed: ${listErr.message}` });
+      const grantedIds = (activeSubs || [])
+        .filter((s: { amount?: number | null; granted_by_admin?: boolean | null }) => !!s.granted_by_admin || Number(s.amount ?? 0) === 0)
+        .map((s: { id: string }) => s.id);
+      if (grantedIds.length > 0) {
+        const { error: sErr } = await supabase
+          .from('subscriptions')
+          .update({ status: 'cancelled' })
+          .in('id', grantedIds);
+        if (sErr) return res.status(500).json({ success: false, message: `Profile updated but subscription cancel failed: ${sErr.message}` });
+      }
 
       return res.status(200).json({ success: true, action, targetId, username: target.username, message: 'Free access revoked.' });
     }

@@ -273,10 +273,17 @@ export const Admin: React.FC = () => {
       setGrantMsg(`⚠ Revoke failed: ${err instanceof Error ? err.message : 'unknown error'}`);
       return;
     }
-    setUsersList(prev => prev.map(u => (u.id === target.id ? { ...u, free_access: false } : u)));
+    // Clear every grant marker locally too: the free_access flag, the
+    // active-grant flags, and the admin's ew_free_grants ledger — a stale
+    // marker here re-shows the user as granted and confuses the UI.
+    setUsersList(prev => prev.map(u => (u.id === target.id ? { ...u, free_access: false, has_active_free_grant: false, active_granted_by_admin: false } : u)));
     try {
       const reg: UserProfile[] = JSON.parse(localStorage.getItem('ew_users_registry') || '[]');
-      localStorage.setItem('ew_users_registry', JSON.stringify(reg.map(u => (u.id === target.id ? { ...u, free_access: false } : u))));
+      localStorage.setItem('ew_users_registry', JSON.stringify(reg.map(u => (u.id === target.id ? { ...u, free_access: false, has_active_free_grant: false, active_granted_by_admin: false } : u))));
+    } catch { /* ignore */ }
+    try {
+      const ledger = JSON.parse(localStorage.getItem('ew_free_grants') || '[]');
+      localStorage.setItem('ew_free_grants', JSON.stringify(ledger.filter((g: { user_id?: string }) => g.user_id !== target.id)));
     } catch { /* ignore */ }
     if (grantUserId === target.id) setGrantUserId('');
     setGrantMsg(`✓ Free access revoked from ${target.username}. They can browse but cannot play/download.`);

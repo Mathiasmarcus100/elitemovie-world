@@ -164,6 +164,54 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => { cancelled = true; };
   }, [user?.id]);
 
+  // Re-verify the active subscription against the DB whenever the signed-in
+  // user changes, and again on window focus. Without this, an admin
+  // Dis-grant (revoke cancels the granted sub server-side) never reaches a
+  // user whose browser holds an older cached 'active' subscription in
+  // localStorage — Play/Download stayed unlocked forever ("Dis-grant
+  // refused to work"). The cached sub is also cleared immediately when
+  // the DB says no active sub exists.
+  useEffect(() => {
+    if (!user?.id || !isSupabaseConfigured()) return;
+    let cancelled = false;
+    const verifySubscription = async () => {
+      try {
+        const { data: sub } = await supabase
+          .from('subscriptions')
+          .select('*')
+          .eq('user_id', user.id)
+          .eq('status', 'active')
+          .gt('expires_at', new Date().toISOString())
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        if (cancelled) return;
+        if (sub) {
+          setSubscription(prev =>
+            prev.id === (sub as Subscription).id && prev.status === 'active'
+              ? prev
+              : (sub as Subscription)
+          );
+        } else {
+          // No active sub in the DB (revoked/expired) — drop any cached one
+          // so Play/Download lock immediately instead of lingering.
+          setSubscription(prev => {
+            if (prev.status !== 'active' || !prev.expires_at || new Date(prev.expires_at).getTime() <= Date.now()) return prev;
+            return {
+              ...prev,
+              status: 'expired',
+              expires_at: new Date(Date.now() - 1000).toISOString(),
+            };
+          });
+        }
+      } catch { /* ignore — keep cached sub on transient errors */ }
+    };
+    verifySubscription();
+    const onFocus = () => { if (!document.hidden) verifySubscription(); };
+    window.addEventListener('focus', onFocus);
+    return () => { cancelled = true; window.removeEventListener('focus', onFocus); };
+  }, [user?.id]);
+
   // Persist user (single owner of ew_user writes; honors rememberMe)
   useEffect(() => {
     if (user) {

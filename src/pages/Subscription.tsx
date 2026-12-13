@@ -370,7 +370,7 @@ export const Subscription: React.FC = () => {
         )}
         {hasFreeAccess && (
           <div className="inline-block px-4 py-2 bg-amber-500/10 border border-amber-500/40 rounded-full text-xs font-bold text-amber-300">
-            '🎁 Free Access granted by Admin'
+            🎁 Global Free Plan is ON — everyone can watch free
           </div>
         )}
       </div>

@@ -62,14 +62,16 @@ export const Admin: React.FC = () => {
   const [planStatus, setPlanStatus] = useState<Record<string, boolean>>(getStoredPlanStatus);
   const [planPrices, setPlanPrices] = useState<Record<'daily' | 'weekly' | 'monthly', number>>(getStoredPlanPrices);
   const [priceSaveMsg, setPriceSaveMsg] = useState('');
+  const [freePlanEnabled, setFreePlanEnabled] = useState<boolean>(() => {
+    try { return localStorage.getItem('ew_free_plan_enabled') === 'true'; } catch { return false; }
+  });
+  const [freePlanSaving, setFreePlanSaving] = useState(false);
 
   // Users & Payments
   const [usersList, setUsersList] = useState<UserProfile[]>([]);
   const [paymentsList, setPaymentsList] = useState<PaymentRecord[]>([]);
   const [loadingUsers, setLoadingUsers] = useState(false);
   const [usersError, setUsersError] = useState('');
-  const [grantUserId, setGrantUserId] = useState('');
-  const [grantPlan, setGrantPlan] = useState<'free' | 'daily' | 'weekly' | 'monthly'>('monthly');
   const [grantMsg, setGrantMsg] = useState('');
 
   useEffect(() => {
@@ -79,7 +81,7 @@ export const Admin: React.FC = () => {
       supabase
         .from('site_settings')
         .select('setting_key, setting_value')
-        .in('setting_key', ['subscription_plans_enabled', 'subscription_plan_prices'])
+        .in('setting_key', ['subscription_plans_enabled', 'subscription_plan_prices', 'free_plan_enabled'])
         .then(({ data }) => {
           data?.forEach(row => {
             if (row.setting_key === 'subscription_plans_enabled' && row.setting_value) {
@@ -91,6 +93,11 @@ export const Admin: React.FC = () => {
               const val = { ...DEFAULT_PLAN_PRICES, ...(row.setting_value as Record<string, number>) };
               setPlanPrices(val);
               localStorage.setItem('ew_plan_prices', JSON.stringify(val));
+            }
+            if (row.setting_key === 'free_plan_enabled') {
+              const val = row.setting_value === true;
+              setFreePlanEnabled(val);
+              localStorage.setItem('ew_free_plan_enabled', val ? 'true' : 'false');
             }
           });
         });
@@ -191,6 +198,26 @@ export const Admin: React.FC = () => {
     }
   };
 
+  const toggleFreePlan = async () => {
+    const next = !freePlanEnabled;
+    setFreePlanEnabled(next);
+    localStorage.setItem('ew_free_plan_enabled', next ? 'true' : 'false');
+    setFreePlanSaving(true);
+    try {
+      const res = await adminApi<{ enabled?: boolean }>({ action: 'set-free-plan', enabled: next });
+      const saved = res.enabled === true;
+      setFreePlanEnabled(saved);
+      localStorage.setItem('ew_free_plan_enabled', saved ? 'true' : 'false');
+      setPriceSaveMsg(saved ? '✓ Global Free Plan is ON — everyone can watch free.' : '✓ Global Free Plan is OFF — free access removed from everyone (paid/admin only).');
+    } catch (err) {
+      setFreePlanEnabled(!next);
+      localStorage.setItem('ew_free_plan_enabled', !next ? 'true' : 'false');
+      setPriceSaveMsg(`⚠ Failed to save Global Free Plan: ${err instanceof Error ? err.message : 'unknown error'}`);
+    } finally {
+      setFreePlanSaving(false);
+    }
+  };
+
   const togglePlan = async (plan: string) => {
     const updated = { ...planStatus, [plan]: !planStatus[plan] };
     setPlanStatus(updated);
@@ -237,88 +264,10 @@ export const Admin: React.FC = () => {
     setNotifMsg('');
   };
 
-  const grantFreeSubscription = async () => {
-    if (!grantUserId.trim()) {
-      setGrantMsg('Please select or enter a User ID.');
-      return;
-    }
-    const targetId = grantUserId.trim();
-    try {
-      await adminApi({ action: 'grant', targetId, plan: grantPlan });
-    } catch (err) {
-      setGrantMsg(`⚠ Grant failed: ${err instanceof Error ? err.message : 'unknown error'}`);
-      return;
-    }
-    try {
-      const grants = JSON.parse(localStorage.getItem('ew_free_grants') || '[]');
-      grants.push({
-        user_id: targetId,
-        plan: grantPlan,
-        granted_by: user?.username,
-        granted_at: new Date().toISOString(),
-      });
-      localStorage.setItem('ew_free_grants', JSON.stringify(grants));
-    } catch { /* ignore */ }
-
-    setUsersList(prev => prev.map(u => (u.id === targetId ? { ...u, free_access: true, has_active_free_grant: true, active_granted_by_admin: true } : u)));
-    setGrantMsg(`✓ Free ${grantPlan} subscription granted to user: ${targetId}`);
-    setGrantUserId('');
-  };
-
-  /** A user counts as free-granted if the flag is set OR they hold an
-   *  active free plan (amount 0 / admin-granted). The flag alone can drift
-   *  (subscriptions granted before the flag existed, local registry stale),
-   *  which previously hid the Dis-grant button entirely. */
-  const hasFreeGrant = (u: UserProfile) => {
-    const anyU = u as UserProfile & {
-      active_amount?: number | null;
-      active_granted_by_admin?: boolean;
-      has_active_free_grant?: boolean;
-      active_free_grants?: unknown[];
-    };
-    // Server truth first: /api/users computes has_active_free_grant from
-    // the DB (active granted subs). Local-registry rows never carry it, so
-    // for those rows fall back to the flag/sub fields.
-    if (typeof anyU.has_active_free_grant === 'boolean') {
-      if (anyU.has_active_free_grant) return true;
-      // Explicit false from the server wins over a stale local flag.
-      if (Array.isArray(anyU.active_free_grants)) return false;
-    }
-    if (u.free_access) return true;
-    if (u.active_plan && u.active_plan !== 'free') return false;
-    return !!(anyU.active_granted_by_admin || anyU.active_amount === 0);
-  };
-
-  const [revokingId, setRevokingId] = useState<string | null>(null);
-  const revokeFreeAccess = async (target: UserProfile) => {
-    if (!window.confirm(`Remove free access from ${target.username}? This clears their free_access flag and cancels every admin-granted subscription. Paid subs stay. They keep browsing but Play & Download lock.`)) return;
-    setRevokingId(target.id);
-    setGrantMsg(`…Removing free access from ${target.username}…`);
-    try {
-      await adminApi({ action: 'revoke', targetId: target.id });
-    } catch (err) {
-      setRevokingId(null);
-      setGrantMsg(`⚠ Dis-grant FAILED for ${target.username}: ${err instanceof Error ? err.message : 'unknown error'} — nothing was changed. Check you are still signed in as admin, then try again.`);
-      return;
-    }
-    setRevokingId(null);
-    // Clear every grant marker locally too: the free_access flag, the
-    // active-grant flags, and the admin's ew_free_grants ledger — a stale
-    // marker here re-shows the user as granted and confuses the UI.
-    setUsersList(prev => prev.map(u => (u.id === target.id ? { ...u, free_access: false, has_active_free_grant: false, active_granted_by_admin: false } : u)));
-    try {
-      const reg: UserProfile[] = JSON.parse(localStorage.getItem('ew_users_registry') || '[]');
-      localStorage.setItem('ew_users_registry', JSON.stringify(reg.map(u => (u.id === target.id ? { ...u, free_access: false, has_active_free_grant: false, active_granted_by_admin: false } : u))));
-    } catch { /* ignore */ }
-    try {
-      const ledger = JSON.parse(localStorage.getItem('ew_free_grants') || '[]');
-      localStorage.setItem('ew_free_grants', JSON.stringify(ledger.filter((g: { user_id?: string }) => g.user_id !== target.id)));
-    } catch { /* ignore */ }
-    if (grantUserId === target.id) setGrantUserId('');
-    setGrantMsg(`✓ Free access revoked from ${target.username}. They can browse but cannot play/download.`);
-    // Re-sync from the DB so the row reflects the server truth (flag + subs)
-    loadUsers();
-  };
+  // Per-user Grant/Dis-grant retired 2026-12-13. Free access is controlled
+  // ONLY by the Global Free Plan toggle (Subscriptions tab /
+  // site_settings.free_plan_enabled). Legacy grant rows are ignored by
+  // auth + download and are expired by cleanup.
 
   const togglePromoteAdmin = async (target: UserProfile) => {
     const newRole = target.role === 'admin' ? 'user' : 'admin';
@@ -600,38 +549,19 @@ export const Admin: React.FC = () => {
                           </span>
                         </td>
                         <td className="py-2.5 pr-3">
-                          {hasFreeGrant(u) ? (
-                            <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-500/20 text-amber-300">Free VIP</span>
-                          ) : u.active_plan && u.active_plan !== 'free' ? (
+                          {u.role === 'admin' ? (
+                            <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-purple-500/20 text-purple-300">Admin</span>
+                          ) : Number((u as UserProfile & { active_amount?: number | null }).active_amount ?? 0) > 0 && u.active_plan && u.active_plan !== 'free' ? (
                             <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-green-500/20 text-green-300 uppercase">
-                              {u.active_plan}
+                              Paid · {u.active_plan}
                             </span>
+                          ) : freePlanEnabled ? (
+                            <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-500/20 text-amber-300">Free (Global ON)</span>
                           ) : (
-                            <span className="text-gray-500">Free</span>
+                            <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-gray-500/20 text-gray-400">No access — needs plan</span>
                           )}
                         </td>
                         <td className="py-2.5 text-right space-x-1.5 whitespace-nowrap">
-                          <button
-                            onClick={() => setGrantUserId(u.id)}
-                            className="px-2 py-1 rounded bg-amber-600/80 hover:bg-amber-500 text-white text-[10px] font-bold"
-                          >
-                            Select
-                          </button>
-                          {/* Always shown for non-admins: a user may hold a
-                              grant the list didn't detect (flag/sub drift),
-                              and hiding the button was reported as "the
-                              button is not working". The server revoke is
-                              idempotent, so calling it is always safe. */}
-                          {u.role !== 'admin' && (
-                            <button
-                              onClick={() => revokeFreeAccess(u)}
-                              disabled={revokingId === u.id}
-                              className="px-2 py-1 rounded bg-red-600/80 hover:bg-red-500 text-white text-[10px] font-bold disabled:opacity-50"
-                              title="Remove free access (free_access flag + cancel every admin-granted subscription)"
-                            >
-                              {revokingId === u.id ? 'Removing…' : 'Dis-grant'}
-                            </button>
-                          )}
                           <button
                             onClick={() => { setNotifTarget('individual'); setNotifUserId(u.id); setActiveTab('notifications'); }}
                             className="px-2 py-1 rounded bg-blue-600/80 hover:bg-blue-500 text-white text-[10px] font-bold"
@@ -654,90 +584,27 @@ export const Admin: React.FC = () => {
             )}
           </div>
 
-          <div className="max-w-2xl bg-[#060817] p-6 rounded border border-gray-800 space-y-4">
+          {/* Per-user Grant/Dis-grant removed 2026-12-13: free access is now
+              controlled ONLY by the Global Free Plan toggle in the
+              Subscriptions tab (Subscriptions → Global Free Plan). */}
+          <div className="max-w-2xl bg-[#060817] p-6 rounded border border-gray-800 space-y-3">
             <h3 className="font-bold text-white flex items-center gap-2">
               <Gift className="w-4 h-4 text-amber-400" />
-              Grant Free Subscription
+              Free Access — controlled globally
             </h3>
-            <p className="text-xs text-gray-400">Pick the user from the list below, or tap <span className="text-amber-400 font-semibold">Select</span> next to them in the users table above.</p>
-
-            <div>
-              <label className="text-xs text-gray-400 mb-1 block">User to Grant</label>
-              <select
-                value={grantUserId}
-                onChange={e => setGrantUserId(e.target.value)}
-                className="w-full bg-[#010318] text-white text-sm rounded p-3 border border-gray-700 focus:outline-none focus:border-green-500"
-              >
-                <option value="">— Choose a user —</option>
-                {usersList.map(u => (
-                  <option key={u.id} value={u.id}>
-                    {u.username}{(u as any).email ? ` · ${(u as any).email}` : ''}{hasFreeGrant(u) ? ' · Free VIP' : ''} ({u.id.slice(0, 8)}…)
-                  </option>
-                ))}
-              </select>
-              {usersList.length === 0 && !loadingUsers && (
-                <p className="text-[11px] text-gray-500 mt-1">No users loaded yet — tap <button type="button" onClick={loadUsers} className="underline text-amber-400">Refresh</button> above, or paste a User ID below.</p>
-              )}
-              <input
-                type="text"
-                value={grantUserId}
-                onChange={e => setGrantUserId(e.target.value)}
-                placeholder="…or paste a User ID manually"
-                className="w-full mt-2 bg-[#010318] text-gray-300 text-xs rounded p-2.5 border border-gray-800 focus:outline-none focus:border-green-500"
-              />
-              {grantUserId && (() => {
-                const picked = usersList.find(u => u.id === grantUserId);
-                return (
-                  <p className="text-[11px] mt-1.5 text-gray-400">
-                    Selected: <span className="text-white font-semibold">{picked ? `${picked.username}${(picked as any).email ? ` (${(picked as any).email})` : ''}` : 'manual ID'}</span>
-                    <span className="font-mono text-gray-500 break-all"> · {grantUserId}</span>
-                  </p>
-                );
-              })()}
-            </div>
-
-            <div>
-              <label className="text-xs text-gray-400 mb-1 block">Plan to Grant</label>
-              <select
-                value={grantPlan}
-                onChange={e => setGrantPlan(e.target.value as 'free' | 'daily' | 'weekly' | 'monthly')}
-                className="w-full bg-[#010318] text-white text-sm rounded p-3 border border-gray-700 focus:outline-none focus:border-green-500"
-              >
-                <option value="free">Free Plan (Unlimited Free Access)</option>
-                <option value="daily">Daily VIP (UGX {planPrices.daily.toLocaleString()})</option>
-                <option value="weekly">Weekly VIP (UGX {planPrices.weekly.toLocaleString()})</option>
-                <option value="monthly">Monthly VIP (UGX {planPrices.monthly.toLocaleString()})</option>
-              </select>
-            </div>
-
+            <p className="text-xs text-gray-400 leading-relaxed">
+              There are no more per-user grants. Go to the{' '}
+              <button type="button" onClick={() => setActiveTab('subscriptions')} className="underline text-amber-400 font-semibold">Subscriptions tab</button>{' '}
+              and use <span className="text-white font-semibold">Global Free Plan</span>:
+              <span className="text-white font-semibold"> ON</span> = everyone watches free ·{' '}
+              <span className="text-white font-semibold">OFF</span> = free removed from everyone (admin + paid only).
+              Current setting: <span className={freePlanEnabled ? 'text-green-400 font-bold' : 'text-gray-300 font-bold'}>{freePlanEnabled ? 'ON' : 'OFF'}</span>.
+            </p>
             {grantMsg && (
               <div className={`text-xs p-2 rounded font-semibold ${grantMsg.startsWith('✓') ? 'bg-green-900/40 text-green-400' : 'bg-red-900/40 text-red-400'}`}>
                 {grantMsg}
               </div>
             )}
-
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                onClick={grantFreeSubscription}
-                className="flex items-center gap-2 px-5 py-2.5 bg-amber-600 hover:bg-amber-500 text-white font-bold text-xs rounded transition-colors"
-              >
-                <Gift className="w-3.5 h-3.5" />
-                Grant Free Access
-              </button>
-              {grantUserId && (() => { const t = usersList.find(u => u.id === grantUserId); return t ? t.role !== 'admin' : true; })() && (
-                <button
-                  onClick={() => {
-                    const t = usersList.find(u => u.id === grantUserId);
-                    if (t) revokeFreeAccess(t);
-                    else if (grantUserId) revokeFreeAccess({ id: grantUserId } as UserProfile);
-                  }}
-                  disabled={revokingId === grantUserId}
-                  className="flex items-center gap-2 px-5 py-2.5 bg-red-600 hover:bg-red-500 text-white font-bold text-xs rounded transition-colors disabled:opacity-50"
-                >
-                  {revokingId === grantUserId ? 'Removing…' : '✕ Remove Free Access (Dis-grant)'}
-                </button>
-              )}
-            </div>
           </div>
 
           {paymentsList.length > 0 && (
@@ -793,12 +660,30 @@ export const Admin: React.FC = () => {
             </h3>
             <p className="text-xs text-gray-400">Edit the fee (UGX) or toggle each plan on/off. Disabled plans won&apos;t be available to new subscribers.</p>
 
-            {/* Free access is per-user only (Users tab). No global free-for-all. */}
-            <div className="flex items-center gap-3 p-3 rounded border bg-[#010318] border-gray-800">
-              <Gift className="w-4 h-4 text-green-400 shrink-0" />
-              <p className="text-xs text-gray-400">
-                <span className="text-white font-bold">Free access is granted per user only</span> — use the <span className="text-amber-400">Users tab</span> to grant one account. Users without a plan can browse titles but cannot play or download.
-              </p>
+            {/* Global Free Plan — the ONLY free-access switch (per-user
+                grants were removed 2026-12-13). ON = everyone watches free.
+                OFF = free removed from EVERYONE; only admins and paid
+                subscribers can play/download. */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 bg-[#010318] rounded border border-gray-800">
+              <div className="flex items-center gap-3">
+                <Gift className={`w-5 h-5 shrink-0 ${freePlanEnabled ? 'text-green-400' : 'text-gray-500'}`} />
+                <div>
+                  <p className="text-sm font-bold text-white">Global Free Plan (for everyone)</p>
+                  <p className="text-xs text-gray-400 mt-0.5">
+                    {freePlanEnabled
+                      ? 'ON — every signed-in user can Play & Download free, no subscription needed.'
+                      : 'OFF — free access is removed from everyone. Only admins and paid subscribers can Play & Download.'}
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={toggleFreePlan}
+                disabled={freePlanSaving}
+                className={`flex items-center gap-1 text-xs font-bold px-3 py-1.5 rounded transition-colors self-start sm:self-center disabled:opacity-50 ${freePlanEnabled ? 'bg-green-600 text-white' : 'bg-gray-700 text-gray-400'}`}
+              >
+                {freePlanEnabled ? <ToggleRight className="w-4 h-4" /> : <ToggleLeft className="w-4 h-4" />}
+                {freePlanSaving ? 'Saving…' : freePlanEnabled ? 'ON — Free for Everyone' : 'OFF — No Free Access'}
+              </button>
             </div>
 
             {(['daily', 'weekly', 'monthly'] as const).map(plan => (

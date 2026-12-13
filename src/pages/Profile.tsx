@@ -98,7 +98,7 @@ export const Profile: React.FC = () => {
             )}
             {hasFreeAccess && (
               <div className="mt-2 p-2 rounded bg-green-500/10 border border-green-500/30 text-green-400 text-center text-[10px] font-bold">
-                '🎁 Free Access Granted'
+                🎁 Global Free Plan is ON
               </div>
             )}
             <Link

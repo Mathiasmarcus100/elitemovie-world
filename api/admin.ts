@@ -6,9 +6,11 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
  * Body: { action: 'sync-movies' | 'promote' | 'grant', ... }
  * - sync-movies: runs the same upstream catalogue sync as the cron job (force).
  * - promote:     { targetId, role: 'admin'|'user' } updates profiles.role and admin_users.
- * - grant:       { targetId, plan } grants a free subscription (profiles.free_access + subscriptions row).
- * - revoke:      { targetId } removes a free grant (free_access=false + cancels granted subs).
- *                     for every signed-in user; guests still must sign in).
+ * - set-free-plan:{ enabled } sets the GLOBAL free plan for everyone in
+ *                     site_settings.free_plan_enabled (default OFF). This is
+ *                     the only free-access switch: per-user grants are retired.
+ * - grant/revoke: legacy per-user actions retained only so stale admin
+ *                     bundles fail closed; they no longer confer access.
  * - set-plan-prices:  { prices: {daily,weekly,monthly} } upserts subscription_plan_prices
  *                     (goes through service role so browser RLS can't block it).
  * - set-plan-status:  { status: {daily,weekly,monthly} } upserts subscription_plans_enabled.
@@ -340,115 +342,38 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       return res.status(200).json({ success: true, action, targetId, role, username: target.username });
     }
 
-    if (action === 'grant') {
-      const targetId = String(body.targetId || '').trim();
-      const plan = String(body.plan || 'monthly');
-      if (!targetId || !(plan in PLAN_DAYS)) {
-        return res.status(400).json({ success: false, message: 'targetId and a valid plan are required.' });
+    if (action === 'set-free-plan') {
+      if (typeof body.enabled !== 'boolean') {
+        return res.status(400).json({ success: false, message: 'enabled must be a boolean.' });
       }
-      const { data: target, error: tErr } = await supabase
-        .from('profiles').select('id, username').eq('id', targetId).maybeSingle();
-      if (tErr) return res.status(500).json({ success: false, message: tErr.message });
-      if (!target) return res.status(404).json({ success: false, message: 'Target user not found.' });
-
-      const now = new Date();
-      const expires = new Date(now.getTime() + PLAN_DAYS[plan] * 24 * 3600 * 1000);
-      const { error: pErr } = await supabase
-        .from('profiles')
-        .update({ free_access: true, free_access_granted_at: now.toISOString() })
-        .eq('id', targetId);
-      if (pErr) return res.status(500).json({ success: false, message: `Failed to update profile: ${pErr.message}` });
-
-      const { error: sErr } = await supabase.from('subscriptions').insert({
-        user_id: targetId,
-        plan,
-        status: 'active',
-        amount: 0,
-        currency: 'UGX',
-        starts_at: now.toISOString(),
-        expires_at: expires.toISOString(),
-        granted_by_admin: true,
-      });
-      if (sErr) return res.status(500).json({ success: false, message: `Access granted but subscription insert failed: ${sErr.message}` });
-
-      return res.status(200).json({ success: true, action, targetId, plan, expires_at: expires.toISOString() });
-    }
-
-    if (action === 'revoke') {
-      const targetId = String(body.targetId || '').trim();
-      if (!targetId) {
-        return res.status(400).json({ success: false, message: 'targetId is required.' });
-      }
-      const { data: target, error: tErr } = await supabase
-        .from('profiles').select('id, username, role').eq('id', targetId).maybeSingle();
-      if (tErr) return res.status(500).json({ success: false, message: tErr.message });
-      if (!target) return res.status(404).json({ success: false, message: 'Target user not found.' });
-      if (target.role === 'admin') {
-        return res.status(400).json({ success: false, message: 'Admins always have access — demote them first if needed.' });
-      }
-      // Remove the free flag and cancel admin-granted subscriptions.
-      // Paid subscriptions are NOT touched. The user keeps browsing the
-      // catalogue; Play + Download lock again immediately.
-      const { error: pErr } = await supabase
-        .from('profiles')
-        .update({ free_access: false, free_access_granted_at: null })
-        .eq('id', targetId);
-      if (pErr) return res.status(500).json({ success: false, message: `Failed to update profile: ${pErr.message}` });
-
-      // Cancel EVERY active admin-granted sub. The previous filter
-      // (amount = 0) missed granted subs whose amount column drifted
-      // (e.g. NULL), leaving the target user with a still-active granted
-      // subscription in the DB — the reported "Dis-grant refused" bug.
-      // grantees are identified by granted_by_admin; amount=0 rows that
-      // predate that flag are also cancelled. Paid subs (amount > 0 and
-      // not admin-granted) are never touched.
-      const { data: activeSubs, error: listErr } = await supabase
-        .from('subscriptions')
-        .select('id, amount, granted_by_admin')
-        .eq('user_id', targetId)
-        .eq('status', 'active');
-      if (listErr) return res.status(500).json({ success: false, message: `Profile updated but reading subscriptions failed: ${listErr.message}` });
-      const grantedIds = (activeSubs || [])
-        .filter((s: { amount?: number | null; granted_by_admin?: boolean | null }) => !!s.granted_by_admin || Number(s.amount ?? 0) === 0)
-        .map((s: { id: string }) => s.id);
-      if (grantedIds.length > 0) {
-        // DB check constraint subscriptions_status_check allows only
-        // ('active','expired','canceled','pending') — single-L 'canceled',
-        // NOT 'cancelled'. The double-L spelling made every revoke fail
-        // ('violates check constraint subscriptions_status_check') AFTER
-        // the profile flag had already been cleared, leaving Tester with
-        // a still-active granted sub behind a cleared flag.
-        const { error: sErr } = await supabase
-          .from('subscriptions')
-          .update({ status: 'canceled', expires_at: new Date().toISOString() })
-          .in('id', grantedIds);
-        if (sErr) return res.status(500).json({ success: false, message: `Profile updated but subscription cancel failed: ${sErr.message}` });
-      }
-
-      // Report what REMAINS, so the admin UI can be honest: if the user
-      // still holds an active granted sub (e.g. a legacy row the filter
-      // above somehow missed), say so instead of claiming success.
-      const { data: remaining } = await supabase
-        .from('subscriptions')
-        .select('id, plan, amount, granted_by_admin, expires_at')
-        .eq('user_id', targetId)
-        .eq('status', 'active');
-      const remainingGranted = (remaining || []).filter(
-        (s: { granted_by_admin?: boolean | null; amount?: number | null }) => !!s.granted_by_admin || Number(s.amount ?? 0) === 0
+      const enabled = body.enabled;
+      const { error: sErr } = await supabase.from('site_settings').upsert(
+        {
+          setting_key: 'free_plan_enabled',
+          setting_value: enabled,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'setting_key' }
       );
-      return res.status(200).json({
-        success: true,
-        action,
-        targetId,
-        username: target.username,
-        cancelled_subs: grantedIds.length,
-        remaining_active_subs: remaining || [],
-        remaining_granted_subs: remainingGranted.length,
-        message: remainingGranted.length > 0
-          ? `Free flag cleared and ${grantedIds.length} granted sub(s) cancelled, but ${remainingGranted.length} granted sub(s) still ACTIVE — see remaining_active_subs.`
-          : 'Free access revoked.',
+      if (sErr) {
+        return res.status(500).json({ success: false, message: `Failed to save global free plan: ${sErr.message}` });
+      }
+      return res.status(200).json({ success: true, action, enabled });
+    }
+
+    if (action === 'grant' || action === 'revoke') {
+      // Retired 2026-12-13: free access is controlled only by the global
+      // free_plan_enabled setting in Admin Settings. Per-user grants no
+      // longer confer access anywhere (auth + download ignore them).
+      return res.status(400).json({
+        success: false,
+        message: 'Per-user free grants were removed. Use Admin Settings → Global Free Plan (ON for everyone / OFF for everyone).',
       });
     }
+
+    // Legacy 'grant-legacy-disabled' / old 'revoke' bodies were removed:
+    // they are unreachable (guard above returns 400) and kept out so a
+    // stale bundle can never recreate per-user free access.
 
     if (action === 'set-plan-prices' || action === 'set-plan-status') {
       const isPrices = action === 'set-plan-prices';

@@ -9,10 +9,12 @@ interface AuthContextType {
   unreadCount: number;
   loading: boolean;
   isAdmin: boolean;
-  /** Effective free access: per-user grant OR global free-for-all is ON. */
+  /** Effective free access: ONLY the admin-controlled global free plan. */
   hasFreeAccess: boolean;
-  /** True when the user may watch now: admin, free access (per-user or global), or an active paid sub. */
+  /** True when the user may watch now: admin, global free plan ON, or an active paid sub. */
   hasActiveAccess: boolean;
+  /** Admin Settings → Global Free Plan switch (site_settings.free_plan_enabled). */
+  freePlanEnabled: boolean;
   login: (emailOrUsername: string, pass: string, rememberMe?: boolean) => Promise<{ success: boolean; error?: string }>;
   register: (data: RegisterData) => Promise<{ success: boolean; error?: string }>;
   logout: () => Promise<void>;
@@ -21,6 +23,7 @@ interface AuthContextType {
   resetPassword: (email: string) => Promise<{ success: boolean; error?: string }>;
   setSubscription: (sub: Subscription) => void;
   grantFreeAccess: (userId: string) => Promise<void>;
+  refreshFreePlanSetting: () => Promise<void>;
   markNotificationRead: (id: string) => void;
   markAllNotificationsRead: () => void;
   addNotification: (notif: Omit<Notification, 'id' | 'created_at' | 'read'>) => void;
@@ -94,11 +97,39 @@ function registerLocalUser(profile: UserProfile) {
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<UserProfile | null>(loadUser);
   const [subscription, setSubscription] = useState<Subscription>(loadSubscription);
+  const [freePlanEnabled, setFreePlanEnabled] = useState<boolean>(() => {
+    try { return localStorage.getItem('ew_free_plan_enabled') === 'true'; } catch { return false; }
+  });
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [loading, setLoading] = useState(false);
   const [rememberMe, setRememberMe] = useState<boolean>(() => {
     try { return !sessionStorage.getItem('ew_user') || !!localStorage.getItem('ew_user'); } catch { return true; }
   });
+
+  const refreshFreePlanSetting = async () => {
+    if (!isSupabaseConfigured()) return;
+    try {
+      const { data, error } = await supabase
+        .from('site_settings')
+        .select('setting_value')
+        .eq('setting_key', 'free_plan_enabled')
+        .maybeSingle();
+      if (error) return;
+      const enabled = data?.setting_value === true;
+      setFreePlanEnabled(enabled);
+      try { localStorage.setItem('ew_free_plan_enabled', enabled ? 'true' : 'false'); } catch { /* ignore */ }
+    } catch { /* keep last known value on transient errors */ }
+  };
+
+  // Global free plan: load on mount and re-check on focus so an admin
+  // turning it OFF locks everyone promptly (and ON unlocks everyone).
+  useEffect(() => {
+    refreshFreePlanSetting();
+    const onFocus = () => { if (!document.hidden) refreshFreePlanSetting(); };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Load notifications on mount / user change (including Supabase broadcast)
   useEffect(() => {
@@ -581,14 +612,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   };
 
-  const grantFreeAccess = async (userId: string) => {
-    if (isSupabaseConfigured()) {
-      await supabase.from('profiles').update({ free_access: true, free_access_granted_at: new Date().toISOString() }).eq('id', userId);
-    }
-    if (user?.id === userId) {
-      setUser(prev => prev ? { ...prev, free_access: true } : prev);
-    }
-  };
+  // Retired 2026-12-13: per-user free grants no longer exist. Free access
+  // is controlled solely by Admin Settings → Global Free Plan
+  // (site_settings.free_plan_enabled). Kept as a no-op for compatibility.
+  const grantFreeAccess = async (_userId: string) => { /* no-op: use global toggle */ };
 
   const markNotificationRead = (id: string) => {
     setNotifications(prev => {
@@ -636,11 +663,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       unreadCount,
       loading,
       isAdmin: user?.role === 'admin',
-      hasFreeAccess: !!user?.free_access,
+      hasFreeAccess: freePlanEnabled,
+      freePlanEnabled,
       hasActiveAccess:
         user?.role === 'admin' ||
-        !!user?.free_access ||
-        (subscription?.status === 'active' && new Date(subscription.expires_at).getTime() > Date.now()),
+        freePlanEnabled ||
+        ((subscription?.status === 'active' && Number(subscription.amount ?? 0) > 0) && new Date(subscription.expires_at).getTime() > Date.now()),
       login,
       register,
       logout,
@@ -649,6 +677,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       resetPassword,
       setSubscription,
       grantFreeAccess,
+      refreshFreePlanSetting,
       markNotificationRead,
       markAllNotificationsRead,
       addNotification,

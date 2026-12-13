@@ -166,21 +166,30 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   } else {
     return res.status(401).json({ success: false, message: 'Login required to download.' });
   }
-  const [{ data: profile }, { data: activeSub }] = await Promise.all([
+  const [{ data: profile }, { data: activeSub }, { data: freePlanSetting }] = await Promise.all([
     service.from('profiles').select('role, free_access').eq('id', uid).maybeSingle(),
     service
       .from('subscriptions')
-      .select('id, expires_at')
+      .select('id, expires_at, amount')
       .eq('user_id', uid)
       .eq('status', 'active')
+      .gt('amount', 0)
       .gt('expires_at', new Date().toISOString())
       .limit(1)
       .maybeSingle(),
+    service
+      .from('site_settings')
+      .select('setting_value')
+      .eq('setting_key', 'free_plan_enabled')
+      .maybeSingle(),
   ]);
-  // No global free-for-all: only admin, per-user free grant, or paid sub.
+  // Free access is GLOBAL only (Admin Settings → Global Free Plan).
+  // Legacy per-user free grants (free_access flag / amount=0 subs created
+  // by the retired Grant button) no longer confer access.
+  const globalFreeEnabled = freePlanSetting?.setting_value === true;
   const allowed =
     profile?.role === 'admin' ||
-    profile?.free_access === true ||
+    globalFreeEnabled ||
     !!activeSub;
   // Mock/local users (no profiles row, no Supabase uid match) are denied too:
   // only a real signed-in account with access may download.

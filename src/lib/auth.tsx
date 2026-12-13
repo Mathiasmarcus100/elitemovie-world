@@ -133,35 +133,71 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [user?.id]);
 
-  // Refresh role / free_access from the DB whenever the signed-in user changes,
-  // so admin promotion takes effect without requiring a fresh login.
+  // Refresh role / free_access from the DB whenever the signed-in user
+  // changes AND on window focus, so an admin Dis-grant (free_access=false)
+  // takes effect without requiring a fresh login. IMPORTANT: the direct
+  // anon-key profiles read returns an RLS recursion error (42P17,
+  // admin_users policy) on this project, so `profile` comes back null and
+  // the cached free_access=true in localStorage was never cleared —
+  // Dis-grant "refused to work" on the target device. Primary path is the
+  // service-role /api/users sync (POST returns the authoritative profile);
+  // the direct read remains as a fallback.
   useEffect(() => {
     if (!user?.id || !isSupabaseConfigured()) return;
     let cancelled = false;
-    (async () => {
+    const refreshProfile = async () => {
       try {
-        const { data: profile } = await supabase
-          .from('profiles')
-          .select('role, free_access, username, full_name, email, phone')
-          .eq('id', user.id)
-          .maybeSingle();
+        let profile: Record<string, unknown> | null = null;
+        try {
+          const { data: sessionData } = await supabase.auth.getSession();
+          const token = sessionData?.session?.access_token;
+          if (token && user.email) {
+            const syncRes = await fetch('/api/users', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+              body: JSON.stringify({
+                userId: user.id,
+                username: user.username,
+                full_name: user.full_name,
+                email: user.email,
+                phone: user.phone || undefined,
+                country_code: user.country_code || undefined,
+              }),
+            });
+            if (syncRes.ok) {
+              const synced = await syncRes.json().catch(() => ({}));
+              if (synced?.profile) profile = synced.profile;
+            }
+          }
+        } catch { /* fall through to direct read */ }
+        if (!profile) {
+          const { data } = await supabase
+            .from('profiles')
+            .select('role, free_access, username, full_name, email, phone')
+            .eq('id', user.id)
+            .maybeSingle();
+          profile = data;
+        }
         if (cancelled || !profile) return;
         setUser(prev => {
           if (!prev || prev.id !== user.id) return prev;
-          if (prev.role === profile.role && !!prev.free_access === !!profile.free_access) return prev;
+          if (prev.role === profile!.role && !!prev.free_access === !!profile!.free_access) return prev;
           return {
             ...prev,
-            role: (profile.role as UserProfile['role']) || prev.role,
-            free_access: !!profile.free_access,
-            username: profile.username || prev.username,
-            full_name: profile.full_name || prev.full_name,
-            email: profile.email || prev.email,
-            phone: profile.phone || prev.phone,
+            role: (profile!.role as UserProfile['role']) || prev.role,
+            free_access: !!profile!.free_access,
+            username: (profile!.username as string) || prev.username,
+            full_name: (profile!.full_name as string) || prev.full_name,
+            email: (profile!.email as string) || prev.email,
+            phone: (profile!.phone as string) || prev.phone,
           };
         });
       } catch { /* ignore */ }
-    })();
-    return () => { cancelled = true; };
+    };
+    refreshProfile();
+    const onFocus = () => { if (!document.hidden) refreshProfile(); };
+    window.addEventListener('focus', onFocus);
+    return () => { cancelled = true; window.removeEventListener('focus', onFocus); };
   }, [user?.id]);
 
   // Re-verify the active subscription against the DB whenever the signed-in
@@ -176,7 +212,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     let cancelled = false;
     const verifySubscription = async () => {
       try {
-        const { data: sub } = await supabase
+        const { data: sub, error: subErr } = await supabase
           .from('subscriptions')
           .select('*')
           .eq('user_id', user.id)
@@ -185,6 +221,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           .order('created_at', { ascending: false })
           .limit(1)
           .maybeSingle();
+        // On a query ERROR (e.g. the known 42P17 RLS recursion) data is null
+        // but that does NOT mean "no subscription" — keep the cached sub
+        // rather than falsely expiring a paying user. Only a clean empty
+        // result counts as revoked.
+        if (subErr) return;
         if (cancelled) return;
         if (sub) {
           setSubscription(prev =>

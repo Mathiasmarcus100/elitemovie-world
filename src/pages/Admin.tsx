@@ -265,14 +265,19 @@ export const Admin: React.FC = () => {
     return !!(anyU.active_granted_by_admin || anyU.active_amount === 0);
   };
 
+  const [revokingId, setRevokingId] = useState<string | null>(null);
   const revokeFreeAccess = async (target: UserProfile) => {
-    if (!window.confirm(`Revoke free access from ${target.username}? They will keep browsing the catalogue but Play & Download will lock again.`)) return;
+    if (!window.confirm(`Remove free access from ${target.username}? This clears their free_access flag and cancels every admin-granted subscription. Paid subs stay. They keep browsing but Play & Download lock.`)) return;
+    setRevokingId(target.id);
+    setGrantMsg(`…Removing free access from ${target.username}…`);
     try {
       await adminApi({ action: 'revoke', targetId: target.id });
     } catch (err) {
-      setGrantMsg(`⚠ Revoke failed: ${err instanceof Error ? err.message : 'unknown error'}`);
+      setRevokingId(null);
+      setGrantMsg(`⚠ Dis-grant FAILED for ${target.username}: ${err instanceof Error ? err.message : 'unknown error'} — nothing was changed. Check you are still signed in as admin, then try again.`);
       return;
     }
+    setRevokingId(null);
     // Clear every grant marker locally too: the free_access flag, the
     // active-grant flags, and the admin's ew_free_grants ledger — a stale
     // marker here re-shows the user as granted and confuses the UI.
@@ -588,13 +593,19 @@ export const Admin: React.FC = () => {
                           >
                             Select
                           </button>
-                          {hasFreeGrant(u) && u.role !== 'admin' && (
+                          {/* Always shown for non-admins: a user may hold a
+                              grant the list didn't detect (flag/sub drift),
+                              and hiding the button was reported as "the
+                              button is not working". The server revoke is
+                              idempotent, so calling it is always safe. */}
+                          {u.role !== 'admin' && (
                             <button
                               onClick={() => revokeFreeAccess(u)}
-                              className="px-2 py-1 rounded bg-red-600/80 hover:bg-red-500 text-white text-[10px] font-bold"
-                              title="Remove the free grant from this user"
+                              disabled={revokingId === u.id}
+                              className="px-2 py-1 rounded bg-red-600/80 hover:bg-red-500 text-white text-[10px] font-bold disabled:opacity-50"
+                              title="Remove free access (free_access flag + cancel every admin-granted subscription)"
                             >
-                              Dis-grant
+                              {revokingId === u.id ? 'Removing…' : 'Dis-grant'}
                             </button>
                           )}
                           <button
@@ -689,15 +700,17 @@ export const Admin: React.FC = () => {
                 <Gift className="w-3.5 h-3.5" />
                 Grant Free Access
               </button>
-              {grantUserId && (() => { const t = usersList.find(u => u.id === grantUserId); return t ? hasFreeGrant(t) && t.role !== 'admin' : false; })() && (
+              {grantUserId && (() => { const t = usersList.find(u => u.id === grantUserId); return t ? t.role !== 'admin' : true; })() && (
                 <button
                   onClick={() => {
                     const t = usersList.find(u => u.id === grantUserId);
                     if (t) revokeFreeAccess(t);
+                    else if (grantUserId) revokeFreeAccess({ id: grantUserId } as UserProfile);
                   }}
-                  className="flex items-center gap-2 px-5 py-2.5 bg-red-600 hover:bg-red-500 text-white font-bold text-xs rounded transition-colors"
+                  disabled={revokingId === grantUserId}
+                  className="flex items-center gap-2 px-5 py-2.5 bg-red-600 hover:bg-red-500 text-white font-bold text-xs rounded transition-colors disabled:opacity-50"
                 >
-                  ✕ Remove Free Access (Dis-grant)
+                  {revokingId === grantUserId ? 'Removing…' : '✕ Remove Free Access (Dis-grant)'}
                 </button>
               )}
             </div>

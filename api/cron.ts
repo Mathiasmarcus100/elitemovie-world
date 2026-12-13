@@ -530,7 +530,9 @@ async function runApproveComments(supabase: SupabaseClient): Promise<TaskResult>
 }
 
 async function runCheckApi(): Promise<TaskResult> {
-  const baseUrl = (process.env.MOVIE_API_BASE_URL || 'https://movie-api.shacks.tech').replace(/\/+$/, '');
+  let baseUrl = (process.env.MOVIE_API_BASE_URL || 'https://movie-api.shacks.tech').replace(/\/+$/, '');
+  if (/(?:^|\/)adult(?:[/ ?#]|$)/i.test(baseUrl)) baseUrl = 'https://movie-api.shacks.tech';
+
   let apiStatus = 'unknown';
   let healthy = false;
 
@@ -556,7 +558,9 @@ async function runCheckApi(): Promise<TaskResult> {
 
 async function runSyncMovies(supabase: SupabaseClient | null, force = false): Promise<TaskResult> {
   const startedAt = new Date().toISOString();
-  const baseUrl = (process.env.MOVIE_API_BASE_URL || 'https://movie-api.shacks.tech').replace(/\/+$/, '');
+  let baseUrl = (process.env.MOVIE_API_BASE_URL || 'https://movie-api.shacks.tech').replace(/\/+$/, '');
+  if (isAdultUpstreamUrl(baseUrl)) baseUrl = 'https://movie-api.shacks.tech';
+
   const apiKey = process.env.MOVIE_API_KEY;
   const headers: Record<string, string> = {
     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
@@ -564,23 +568,67 @@ async function runSyncMovies(supabase: SupabaseClient | null, force = false): Pr
     'Referer': `${baseUrl}/`,
   };
   if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
-  // Upstream adult category IDs / keywords we never ingest.
-  const ADULT_BLOCKED_CATEGORIES: Set<string> = new Set([
-    '3', '4', '6', '8', '10', '11', '16', '21', '22', '23', '24', '27', '28', '29', '30',
-  ]);
-  const ADULT_KEYWORDS: string[] = [
-    'adult', 'xxx', 'porn', 'erotic', 'sex', 'nude', 'nsfw', '18+', 'r18',
-  ];
+// Adult-content guard: never fetch, persist, or serve upstream /adult items.
+const ADULT_CATEGORY_PATTERN = /\b(?:adult|porn(?:ography)?|erotic(?:a)?|nsfw|r18)\b|18\s*\+/i;
+const ADULT_TITLE_PATTERN = /\b(?:adult|porn(?:ography)?|erotic(?:a)?|nsfw|r18|hardcore)\b|18\s*\+/i;
 
-  function isAdultUpstreamItem(item: RawUpstreamItem): boolean {
-    const catId = item.category_id ? String(item.category_id) : '';
-    const catName = item.category_name ? String(item.category_name).toLowerCase() : '';
-    const title = item.title ? String(item.title).toLowerCase() : '';
-    if (ADULT_BLOCKED_CATEGORIES.has(catId)) return true;
-    if (ADULT_KEYWORDS.some((k) => catName.includes(k) || title.includes(k))) return true;
-    return false;
+type AdultCandidate = {
+  category_id?: unknown;
+  category_name?: unknown;
+  category?: unknown;
+  genre?: unknown;
+  title?: unknown;
+  name?: unknown;
+  is_adult?: unknown;
+  adult?: unknown;
+  source?: unknown;
+  section?: unknown;
+  endpoint?: unknown;
+  url?: unknown;
+};
+
+function containsAdultCategory(value: unknown): boolean {
+  if (value === true) return true;
+  if (typeof value === 'string') {
+    const text = value.toLowerCase();
+    if (/(?:^|[/_-])adult(?:[/_-]|$)/.test(text)) return true;
+    return ADULT_CATEGORY_PATTERN.test(text);
   }
+  if (Array.isArray(value)) return value.some(containsAdultCategory);
+  return false;
+}
 
+function hasAdultTitle(value: unknown): boolean {
+  return typeof value === 'string' && ADULT_TITLE_PATTERN.test(value);
+}
+
+function isAdultContent(item: AdultCandidate | Record<string, unknown>): boolean {
+  const candidate = item as AdultCandidate;
+  if (candidate.is_adult === true || candidate.adult === true) return true;
+  return [
+    candidate.category_name,
+    candidate.category,
+    candidate.genre,
+    candidate.source,
+    candidate.section,
+    candidate.endpoint,
+    candidate.url,
+  ].some(containsAdultCategory) || hasAdultTitle(candidate.title) || hasAdultTitle(candidate.name);
+}
+
+function filterAdultContent<T extends Record<string, unknown>>(items: T[]): T[] {
+  return items.filter((item) => !isAdultContent(item));
+}
+
+function isAdultUpstreamUrl(input: string | URL): boolean {
+  try {
+    const url = typeof input === 'string' ? new URL(input) : input;
+    const path = decodeURIComponent(url.pathname).toLowerCase();
+    return path === '/adult' || path.startsWith('/adult/') || path.includes('/adult/');
+  } catch {
+    return /(?:^|\/)adult(?:[/ ?#]|$)/i.test(String(input));
+  }
+}
   const collected: RawUpstreamItem[] = [];
   const upstreamStatus: Record<string, string> = {};
   // Upstream (movie-api.shacks.tech) real JSON endpoint is /search.
@@ -685,7 +733,7 @@ async function runSyncMovies(supabase: SupabaseClient | null, force = false): Pr
         ...(json.series || []).map((s: RawUpstreamItem) => ({ ...s, is_series: true })),
       ];
       for (const it of items) {
-        if (isAdultUpstreamItem(it)) continue;
+        if (isAdultContent(it)) continue;
         collected.push(it);
       }
       await new Promise(res => setTimeout(res, 150));
@@ -696,12 +744,7 @@ async function runSyncMovies(supabase: SupabaseClient | null, force = false): Pr
 
   const uniqueMap = new Map<string, RawUpstreamItem>();
   for (const item of collected) {
-    // Exclude adult (18+) items: blocked category ids and adult keywords.
-    const catId = item.category_id ? String(item.category_id) : '';
-    const catName = item.category_name ? String(item.category_name).toLowerCase() : '';
-    const title = item.title ? String(item.title).toLowerCase() : '';
-    if (ADULT_BLOCKED_CATEGORIES.has(catId)) continue;
-    if (ADULT_KEYWORDS.some((k) => catName.includes(k) || title.includes(k))) continue;
+    if (isAdultContent(item)) continue;
     const extId = String(item.id ?? item.series_code ?? item.slug ?? '');
     if (extId && item.title) uniqueMap.set(extId, item);
   }

@@ -61,6 +61,68 @@ function verifyTicket(ticket: string): { uid: string; url: string; filename: str
  * GET /api/download?url=&filename=
  * Authenticated, allowlisted proxy — prevents open-proxy/SSRF abuse of Vercel bandwidth.
  */
+// Adult-content guard: never fetch, persist, or serve upstream /adult items.
+const ADULT_CATEGORY_PATTERN = /\b(?:adult|porn(?:ography)?|erotic(?:a)?|nsfw|r18)\b|18\s*\+/i;
+const ADULT_TITLE_PATTERN = /\b(?:adult|porn(?:ography)?|erotic(?:a)?|nsfw|r18|hardcore)\b|18\s*\+/i;
+
+type AdultCandidate = {
+  category_id?: unknown;
+  category_name?: unknown;
+  category?: unknown;
+  genre?: unknown;
+  title?: unknown;
+  name?: unknown;
+  is_adult?: unknown;
+  adult?: unknown;
+  source?: unknown;
+  section?: unknown;
+  endpoint?: unknown;
+  url?: unknown;
+};
+
+function containsAdultCategory(value: unknown): boolean {
+  if (value === true) return true;
+  if (typeof value === 'string') {
+    const text = value.toLowerCase();
+    if (/(?:^|[/_-])adult(?:[/_-]|$)/.test(text)) return true;
+    return ADULT_CATEGORY_PATTERN.test(text);
+  }
+  if (Array.isArray(value)) return value.some(containsAdultCategory);
+  return false;
+}
+
+function hasAdultTitle(value: unknown): boolean {
+  return typeof value === 'string' && ADULT_TITLE_PATTERN.test(value);
+}
+
+function isAdultContent(item: AdultCandidate | Record<string, unknown>): boolean {
+  const candidate = item as AdultCandidate;
+  if (candidate.is_adult === true || candidate.adult === true) return true;
+  return [
+    candidate.category_name,
+    candidate.category,
+    candidate.genre,
+    candidate.source,
+    candidate.section,
+    candidate.endpoint,
+    candidate.url,
+  ].some(containsAdultCategory) || hasAdultTitle(candidate.title) || hasAdultTitle(candidate.name);
+}
+
+function filterAdultContent<T extends Record<string, unknown>>(items: T[]): T[] {
+  return items.filter((item) => !isAdultContent(item));
+}
+
+function isAdultUpstreamUrl(input: string | URL): boolean {
+  try {
+    const url = typeof input === 'string' ? new URL(input) : input;
+    const path = decodeURIComponent(url.pathname).toLowerCase();
+    return path === '/adult' || path.startsWith('/adult/') || path.includes('/adult/');
+  } catch {
+    return /(?:^|\/)adult(?:[/ ?#]|$)/i.test(String(input));
+  }
+}
+
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   const isHead = req.method === 'HEAD';
   if (req.method !== 'GET' && !isHead) {
@@ -144,7 +206,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(400).json({ success: false, message: 'Invalid download url' });
   }
 
-  if (!isAllowedHost(parsed.hostname)) {
+  if (!isAllowedHost(parsed.hostname) || isAdultUpstreamUrl(parsed)) {
     return res.status(403).json({ success: false, message: 'Download host is not allowed.' });
   }
 
@@ -174,7 +236,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     });
 
     // Re-check allowlist after redirects.
-    if (!isAllowedHost(new URL(upstream.url).hostname)) {
+    if (!isAllowedHost(new URL(upstream.url).hostname) || isAdultUpstreamUrl(upstream.url)) {
       return res.status(403).json({ success: false, message: 'Download host is not allowed.' });
     }
 

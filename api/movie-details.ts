@@ -1,6 +1,68 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { createClient } from '@supabase/supabase-js';
 
+// Adult-content guard: never fetch, persist, or serve upstream /adult items.
+const ADULT_CATEGORY_PATTERN = /\b(?:adult|porn(?:ography)?|erotic(?:a)?|nsfw|r18)\b|18\s*\+/i;
+const ADULT_TITLE_PATTERN = /\b(?:adult|porn(?:ography)?|erotic(?:a)?|nsfw|r18|hardcore)\b|18\s*\+/i;
+
+type AdultCandidate = {
+  category_id?: unknown;
+  category_name?: unknown;
+  category?: unknown;
+  genre?: unknown;
+  title?: unknown;
+  name?: unknown;
+  is_adult?: unknown;
+  adult?: unknown;
+  source?: unknown;
+  section?: unknown;
+  endpoint?: unknown;
+  url?: unknown;
+};
+
+function containsAdultCategory(value: unknown): boolean {
+  if (value === true) return true;
+  if (typeof value === 'string') {
+    const text = value.toLowerCase();
+    if (/(?:^|[/_-])adult(?:[/_-]|$)/.test(text)) return true;
+    return ADULT_CATEGORY_PATTERN.test(text);
+  }
+  if (Array.isArray(value)) return value.some(containsAdultCategory);
+  return false;
+}
+
+function hasAdultTitle(value: unknown): boolean {
+  return typeof value === 'string' && ADULT_TITLE_PATTERN.test(value);
+}
+
+function isAdultContent(item: AdultCandidate | Record<string, unknown>): boolean {
+  const candidate = item as AdultCandidate;
+  if (candidate.is_adult === true || candidate.adult === true) return true;
+  return [
+    candidate.category_name,
+    candidate.category,
+    candidate.genre,
+    candidate.source,
+    candidate.section,
+    candidate.endpoint,
+    candidate.url,
+  ].some(containsAdultCategory) || hasAdultTitle(candidate.title) || hasAdultTitle(candidate.name);
+}
+
+function filterAdultContent<T extends Record<string, unknown>>(items: T[]): T[] {
+  return items.filter((item) => !isAdultContent(item));
+}
+
+function isAdultUpstreamUrl(input: string | URL): boolean {
+  try {
+    const url = typeof input === 'string' ? new URL(input) : input;
+    const path = decodeURIComponent(url.pathname).toLowerCase();
+    return path === '/adult' || path.startsWith('/adult/') || path.includes('/adult/');
+  } catch {
+    return /(?:^|\/)adult(?:[/ ?#]|$)/i.test(String(input));
+  }
+}
+
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   const { id } = req.query;
 
@@ -8,7 +70,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(400).json({ success: false, message: 'Missing movie ID' });
   }
 
-  const baseUrl = (process.env.MOVIE_API_BASE_URL || 'https://movie-api.shacks.tech').replace(/\/+$/, '');
+  let baseUrl = (process.env.MOVIE_API_BASE_URL || 'https://movie-api.shacks.tech').replace(/\/+$/, '');
+  if (isAdultUpstreamUrl(baseUrl)) baseUrl = 'https://movie-api.shacks.tech';
+
   const apiKey = process.env.MOVIE_API_KEY;
   const headers: Record<string, string> = { 'User-Agent': 'Mozilla/5.0 EliteWatch/1.0' };
   if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
@@ -23,7 +87,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (upstreamRes.ok) {
         const json = await upstreamRes.json();
         const item = json.movie || json.data || (Array.isArray(json.movies) ? json.movies.find((m: Record<string, unknown>) => String(m.id) === id) : null) || (json.id ? json : null);
-        if (item) {
+        if (item && !isAdultContent(item)) {
           return res.status(200).json({ success: true, source: 'live_api', data: item });
         }
       }
@@ -43,7 +107,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       .eq('external_movie_id', id)
       .maybeSingle();
 
-    if (data) {
+    if (data && !isAdultContent(data)) {
       return res.status(200).json({ success: true, source: 'cached_db', data });
     }
   }

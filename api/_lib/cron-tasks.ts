@@ -1,5 +1,6 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { MarzPayClient } from './marzpay';
+import { isAdultContent, isAdultUpstreamUrl } from './adult-filter';
 
 export interface TaskResult {
   success: boolean;
@@ -219,7 +220,9 @@ export async function runApproveComments(supabase: SupabaseClient): Promise<Task
 }
 
 export async function runCheckApi(): Promise<TaskResult> {
-  const baseUrl = (process.env.MOVIE_API_BASE_URL || 'https://movie-api.shacks.tech').replace(/\/+$/, '');
+  let baseUrl = (process.env.MOVIE_API_BASE_URL || 'https://movie-api.shacks.tech').replace(/\/+$/, '');
+  if (isAdultUpstreamUrl(baseUrl)) baseUrl = 'https://movie-api.shacks.tech';
+
   let apiStatus = 'unknown';
   let healthy = false;
 
@@ -268,7 +271,9 @@ export async function runSyncMovies(supabase: SupabaseClient | null, force = fal
   }
 
   const startedAt = new Date().toISOString();
-  const baseUrl = (process.env.MOVIE_API_BASE_URL || 'https://movie-api.shacks.tech').replace(/\/+$/, '');
+  let baseUrl = (process.env.MOVIE_API_BASE_URL || 'https://movie-api.shacks.tech').replace(/\/+$/, '');
+  if (isAdultUpstreamUrl(baseUrl)) baseUrl = 'https://movie-api.shacks.tech';
+
   const apiKey = process.env.MOVIE_API_KEY;
   const headers: Record<string, string> = {
     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
@@ -297,7 +302,7 @@ export async function runSyncMovies(supabase: SupabaseClient | null, force = fal
           ...(json.episodes || []),
           ...(json.series || []).map((s: RawUpstreamItem) => ({ ...s, is_series: true })),
         ];
-        collected.push(...items);
+        collected.push(...items.filter((item) => !isAdultContent(item)));
         if (collected.length > 0) break; // first working catalogue endpoint wins
       }
     } catch (e) {
@@ -307,6 +312,7 @@ export async function runSyncMovies(supabase: SupabaseClient | null, force = fal
 
   const uniqueMap = new Map<string, RawUpstreamItem>();
   for (const item of collected) {
+    if (isAdultContent(item)) continue;
     const extId = String(item.id ?? item.series_code ?? item.slug ?? '');
     if (extId && item.title) uniqueMap.set(extId, item);
   }

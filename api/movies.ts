@@ -12,18 +12,68 @@ function persistMovies(movies: Array<Record<string, any>>) {
   try {
     const supabase = createClient(supabaseUrl, supabaseKey, { auth: { persistSession: false } });
     const CATGENRE: Record<string, string[]> = { '1': ['Action'], '2': ['Horror'], '5': ['Thriller', 'Mystery'], '7': ['Fantasy', 'Adventure'], '9': ['Comedy'], '12': ['Crime', 'Mystery'], '13': ['Adventure', 'Family'], '14': ['Sci Fi'], '15': ['Romance'], '17': ['Drama'], '18': ['Biography', 'Drama'], '19': ['Thriller', 'Action'], '20': ['Animation'], '25': ['Drama'], '26': ['Documentary'] };
-    // Upstream adult category IDs / keywords we never ingest.
-    const ADULT_BLOCKED_CATEGORIES: Set<string> = new Set(['3','4','6','8','10','11','16','21','22','23','24','27','28','29','30']);
-    const ADULT_KEYWORDS: string[] = ['adult','xxx','porn','erotic','sex','nude','nsfw','18+','r18'];
-    const isAdult = (m: any): boolean => {
-      const catId = m.category_id !== undefined ? String(m.category_id) : '';
-      const catName = String(m.category_name || '').toLowerCase();
-      const title = String(m.title || '').toLowerCase();
-      if (ADULT_BLOCKED_CATEGORIES.has(catId)) return true;
-      if (ADULT_KEYWORDS.some(k => catName.includes(k) || title.includes(k))) return true;
-      return false;
-    };
-    const rows = movies.map((m: any) => {
+// Adult-content guard: never fetch, persist, or serve upstream /adult items.
+const ADULT_CATEGORY_PATTERN = /\b(?:adult|porn(?:ography)?|erotic(?:a)?|nsfw|r18)\b|18\s*\+/i;
+const ADULT_TITLE_PATTERN = /\b(?:adult|porn(?:ography)?|erotic(?:a)?|nsfw|r18|hardcore)\b|18\s*\+/i;
+
+type AdultCandidate = {
+  category_id?: unknown;
+  category_name?: unknown;
+  category?: unknown;
+  genre?: unknown;
+  title?: unknown;
+  name?: unknown;
+  is_adult?: unknown;
+  adult?: unknown;
+  source?: unknown;
+  section?: unknown;
+  endpoint?: unknown;
+  url?: unknown;
+};
+
+function containsAdultCategory(value: unknown): boolean {
+  if (value === true) return true;
+  if (typeof value === 'string') {
+    const text = value.toLowerCase();
+    if (/(?:^|[/_-])adult(?:[/_-]|$)/.test(text)) return true;
+    return ADULT_CATEGORY_PATTERN.test(text);
+  }
+  if (Array.isArray(value)) return value.some(containsAdultCategory);
+  return false;
+}
+
+function hasAdultTitle(value: unknown): boolean {
+  return typeof value === 'string' && ADULT_TITLE_PATTERN.test(value);
+}
+
+function isAdultContent(item: AdultCandidate | Record<string, unknown>): boolean {
+  const candidate = item as AdultCandidate;
+  if (candidate.is_adult === true || candidate.adult === true) return true;
+  return [
+    candidate.category_name,
+    candidate.category,
+    candidate.genre,
+    candidate.source,
+    candidate.section,
+    candidate.endpoint,
+    candidate.url,
+  ].some(containsAdultCategory) || hasAdultTitle(candidate.title) || hasAdultTitle(candidate.name);
+}
+
+function filterAdultContent<T extends Record<string, unknown>>(items: T[]): T[] {
+  return items.filter((item) => !isAdultContent(item));
+}
+
+function isAdultUpstreamUrl(input: string | URL): boolean {
+  try {
+    const url = typeof input === 'string' ? new URL(input) : input;
+    const path = decodeURIComponent(url.pathname).toLowerCase();
+    return path === '/adult' || path.startsWith('/adult/') || path.includes('/adult/');
+  } catch {
+    return /(?:^|\/)adult(?:[/ ?#]|$)/i.test(String(input));
+  }
+}
+    const rows = movies.filter((m: any) => !isAdultContent(m)).map((m: any) => {
       const catId = m.category_id !== undefined ? String(m.category_id) : '';
       let genre: string[] = CATGENRE[catId] || [];
       if (genre.length === 0 && m.category_name) {
@@ -50,7 +100,7 @@ function persistMovies(movies: Array<Record<string, any>>) {
         type: isSeries ? 'series' : 'movie',
         last_synced_at: new Date().toISOString(),
       };
-    }).filter(r => r.external_movie_id && r.title && !isAdult(r));
+    }).filter(r => r.external_movie_id && r.title);
     if (rows.length === 0) return;
     // chunked, best-effort
     (async () => {
@@ -64,7 +114,9 @@ function persistMovies(movies: Array<Record<string, any>>) {
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   const { q, search, genre, vj, type, limit, source } = req.query;
   const searchTerm = String(q || search || '').trim();
-  const baseUrl = (process.env.MOVIE_API_BASE_URL || 'https://movie-api.shacks.tech').replace(/\/+$/, '');
+  let baseUrl = (process.env.MOVIE_API_BASE_URL || 'https://movie-api.shacks.tech').replace(/\/+$/, '');
+  if (isAdultUpstreamUrl(baseUrl)) baseUrl = 'https://movie-api.shacks.tech';
+
   const apiKey = process.env.MOVIE_API_KEY;
 
   const headers: Record<string, string> = {
@@ -96,7 +148,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         if (vj && typeof vj === 'string' && vj !== 'All VJs') query = query.ilike('vj_name', `%${vj.replace(/^vj\s+/i, '')}%`);
         if (type && typeof type === 'string' && type !== 'all') query = query.eq('type', type);
         const { data, count } = await query;
-        return res.status(200).json({ success: true, source: 'cached_db', total: count ?? (data?.length || 0), page, page_size: cacheOnlyLimit, data: data || [] });
+        const safeData = (data || []).filter((row: any) => !isAdultContent(row));
+        return res.status(200).json({ success: true, source: 'cached_db', total: safeData.length, page, page_size: cacheOnlyLimit, data: safeData });
       } catch { /* fall through */ }
     }
     return res.status(200).json({ success: true, source: 'cached_db', total: 0, page: 1, page_size: cacheOnlyLimit, data: [] });
@@ -136,6 +189,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         return true;
       });
 
+      movies = movies.filter((m: any) => !isAdultContent(m));
       if (movies.length > 0) {
         persistMovies(movies as Array<Record<string, any>>);
         return res.status(200).json({
@@ -173,12 +227,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
 
     const { data } = await query;
-    if (data && data.length > 0) {
+    const safeData = (data || []).filter((row: any) => !isAdultContent(row));
+    if (safeData.length > 0) {
       return res.status(200).json({
         success: true,
         source: 'cached_db',
-        total: data.length,
-        data,
+        total: safeData.length,
+        data: safeData,
       });
     }
   }

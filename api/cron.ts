@@ -572,6 +572,15 @@ async function runSyncMovies(supabase: SupabaseClient | null, force = false): Pr
     'adult', 'xxx', 'porn', 'erotic', 'sex', 'nude', 'nsfw', '18+', 'r18',
   ];
 
+  function isAdultUpstreamItem(item: RawUpstreamItem): boolean {
+    const catId = item.category_id ? String(item.category_id) : '';
+    const catName = item.category_name ? String(item.category_name).toLowerCase() : '';
+    const title = item.title ? String(item.title).toLowerCase() : '';
+    if (ADULT_BLOCKED_CATEGORIES.has(catId)) return true;
+    if (ADULT_KEYWORDS.some((k) => catName.includes(k) || title.includes(k))) return true;
+    return false;
+  }
+
   const collected: RawUpstreamItem[] = [];
   const upstreamStatus: Record<string, string> = {};
   // Upstream (movie-api.shacks.tech) real JSON endpoint is /search.

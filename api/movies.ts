@@ -5,13 +5,6 @@ import { createClient } from '@supabase/supabase-js';
 // upserted into the Supabase `movies` cache, so client traffic itself
 // fills the DB (previously only the daily cron wrote, and it capped small).
 // Fire-and-forget: never blocks or fails the response.
-function persistMovies(movies: Array<Record<string, any>>) {
-  const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
-  const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_ANON_KEY;
-  if (!supabaseUrl || !supabaseKey || movies.length === 0) return;
-  try {
-    const supabase = createClient(supabaseUrl, supabaseKey, { auth: { persistSession: false } });
-    const CATGENRE: Record<string, string[]> = { '1': ['Action'], '2': ['Horror'], '5': ['Thriller', 'Mystery'], '7': ['Fantasy', 'Adventure'], '9': ['Comedy'], '12': ['Crime', 'Mystery'], '13': ['Adventure', 'Family'], '14': ['Sci Fi'], '15': ['Romance'], '17': ['Drama'], '18': ['Biography', 'Drama'], '19': ['Thriller', 'Action'], '20': ['Animation'], '25': ['Drama'], '26': ['Documentary'] };
 // Adult-content guard: never fetch, persist, or serve upstream /adult items.
 const ADULT_CATEGORY_PATTERN = /\b(?:adult|porn(?:ography)?|erotic(?:a)?|nsfw|r18)\b|18\s*\+/i;
 const ADULT_TITLE_PATTERN = /\b(?:adult|porn(?:ography)?|erotic(?:a)?|nsfw|r18|hardcore)\b|18\s*\+/i;
@@ -73,6 +66,14 @@ function isAdultUpstreamUrl(input: string | URL): boolean {
     return /(?:^|\/)adult(?:[/ ?#]|$)/i.test(String(input));
   }
 }
+function persistMovies(movies: Array<Record<string, any>>) {
+  const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
+  const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_ANON_KEY;
+  if (!supabaseUrl || !supabaseKey || movies.length === 0) return;
+  try {
+    const supabase = createClient(supabaseUrl, supabaseKey, { auth: { persistSession: false } });
+    const CATGENRE: Record<string, string[]> = { '1': ['Action'], '2': ['Horror'], '5': ['Thriller', 'Mystery'], '7': ['Fantasy', 'Adventure'], '9': ['Comedy'], '12': ['Crime', 'Mystery'], '13': ['Adventure', 'Family'], '14': ['Sci Fi'], '15': ['Romance'], '17': ['Drama'], '18': ['Biography', 'Drama'], '19': ['Thriller', 'Action'], '20': ['Animation'], '25': ['Drama'], '26': ['Documentary'] };
+
     const rows = movies.filter((m: any) => !isAdultContent(m)).map((m: any) => {
       const catId = m.category_id !== undefined ? String(m.category_id) : '';
       let genre: string[] = CATGENRE[catId] || [];

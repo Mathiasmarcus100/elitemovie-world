@@ -150,7 +150,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         if (type && typeof type === 'string' && type !== 'all') query = query.eq('type', type);
         const { data, count } = await query;
         const safeData = (data || []).filter((row: any) => !isAdultContent(row));
-        return res.status(200).json({ success: true, source: 'cached_db', total: safeData.length, page, page_size: cacheOnlyLimit, data: safeData });
+        // total must be the full filtered DB count (exact count from query),
+        // NOT this page's row count — otherwise the UI shows e.g. '1000' for a 27k catalogue.
+        // Adult rows filtered from this page are negligible, so count stands.
+        return res.status(200).json({ success: true, source: 'cached_db', total: count ?? safeData.length, page, page_size: cacheOnlyLimit, data: safeData });
       } catch { /* fall through */ }
     }
     return res.status(200).json({ success: true, source: 'cached_db', total: 0, page: 1, page_size: cacheOnlyLimit, data: [] });

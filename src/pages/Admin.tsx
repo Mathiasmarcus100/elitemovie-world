@@ -100,7 +100,22 @@ export const Admin: React.FC = () => {
               localStorage.setItem('ew_free_plan_enabled', val ? 'true' : 'false');
             }
           });
+          // NOTE: that direct site_settings read can fail with 42P17
+          // (recursive admin_users policy) until
+          // 20261211_fix_rls_recursion.sql is applied — so the toggle
+          // state is reconciled via /api/free-plan below.
         });
+      // Reconcile the toggle from the API (service-key read, works even
+      // while the anon RLS recursion bug is present).
+      fetch('/api/free-plan', { cache: 'no-store' })
+        .then(r => (r.ok ? r.json() : null))
+        .then(json => {
+          if (json && typeof json.freePlanEnabled === 'boolean') {
+            setFreePlanEnabled(json.freePlanEnabled);
+            try { localStorage.setItem('ew_free_plan_enabled', json.freePlanEnabled ? 'true' : 'false'); } catch { /* ignore */ }
+          }
+        })
+        .catch(() => { /* keep optimistic/local value */ });
     }
   }, [isAdmin]);
 

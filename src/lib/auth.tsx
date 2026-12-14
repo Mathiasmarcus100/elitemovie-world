@@ -107,6 +107,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   });
 
   const refreshFreePlanSetting = async () => {
+    // Primary source: /api/free-plan (server-side read with the service
+    // key). The direct anon PostgREST read of site_settings fails on this
+    // project with 42P17 (recursive admin_users policy, pending the
+    // 20261211_fix_rls_recursion.sql migration) — the toggle would never
+    // reach clients. The API read works regardless of that policy.
+    try {
+      const r = await fetch('/api/free-plan', { cache: 'no-store' });
+      if (r.ok) {
+        const json = await r.json().catch(() => ({}));
+        if (typeof json.freePlanEnabled === 'boolean') {
+          const enabled = json.freePlanEnabled;
+          setFreePlanEnabled(enabled);
+          try { localStorage.setItem('ew_free_plan_enabled', enabled ? 'true' : 'false'); } catch { /* ignore */ }
+          return;
+        }
+      }
+    } catch { /* fall back to the direct read below */ }
     if (!isSupabaseConfigured()) return;
     try {
       const { data, error } = await supabase
@@ -121,13 +138,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch { /* keep last known value on transient errors */ }
   };
 
-  // Global free plan: load on mount and re-check on focus so an admin
-  // turning it OFF locks everyone promptly (and ON unlocks everyone).
+  // Global free plan: load on mount, re-check on focus, and poll while the
+  // tab is open so an admin toggle applies without a manual refresh.
+  // Crucially ON must also unlock users who were previously dis-granted a
+  // per-user free grant — the global switch is the ONLY free-access
+  // control, and hasActiveAccess includes it unconditionally.
   useEffect(() => {
     refreshFreePlanSetting();
     const onFocus = () => { if (!document.hidden) refreshFreePlanSetting(); };
     window.addEventListener('focus', onFocus);
-    return () => window.removeEventListener('focus', onFocus);
+    const poll = window.setInterval(() => { if (!document.hidden) refreshFreePlanSetting(); }, 30000);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      window.clearInterval(poll);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

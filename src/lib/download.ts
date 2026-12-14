@@ -32,28 +32,55 @@ export async function startMovieDownload(streamUrl: string, title: string): Prom
   const targetUrl = toDownloadUrl(streamUrl);
   const href = buildDownloadHref(targetUrl, safeName);
 
-  const headers: Record<string, string> = {};
-  if (isSupabaseConfigured()) {
-    try {
-      const { data } = await supabase.auth.getSession();
-      const token = data?.session?.access_token;
-      if (token) headers.Authorization = `Bearer ${token}`;
-    } catch { /* fall through without auth header */ }
-  }
+  const getAuthHeaders = async (forceRefresh = false): Promise<Record<string, string>> => {
+    const headers: Record<string, string> = {};
+    if (isSupabaseConfigured()) {
+      try {
+        if (forceRefresh) {
+          const { data: refreshed } = await supabase.auth.refreshSession();
+          if (refreshed?.session?.access_token) {
+            headers.Authorization = `Bearer ${refreshed.session.access_token}`;
+            return headers;
+          }
+        }
+        const { data } = await supabase.auth.getSession();
+        let token = data?.session?.access_token;
+        if (!token) {
+          const { data: refreshed } = await supabase.auth.refreshSession();
+          token = refreshed?.session?.access_token;
+        }
+        if (token) headers.Authorization = `Bearer ${token}`;
+      } catch { /* fall through without auth header */ }
+    }
+    return headers;
+  };
 
   // FAST PREFLIGHT ONLY: HEAD confirms auth/access/reachability in ~1s,
   // then the browser downloads NATIVELY (start instantly, resume support,
-  // OS download manager shows progress). The old flow fetched the ENTIRE
-  // file as a blob before saving, so large movies appeared stuck for
-  // minutes before anything started.
+  // OS download manager shows progress).
   const PREFLIGHT_TIMEOUT_MS = 12000;
-  const headRes = await fetch(
-    `/api/download?url=${encodeURIComponent(targetUrl)}&filename=${encodeURIComponent(safeName)}`,
-    { method: 'HEAD', headers, signal: AbortSignal.timeout(PREFLIGHT_TIMEOUT_MS) },
-  ).catch(() => null);
+  const preflightUrl = `/api/download?url=${encodeURIComponent(targetUrl)}&filename=${encodeURIComponent(safeName)}`;
+  let headers = await getAuthHeaders(false);
+  let headRes = await fetch(preflightUrl, {
+    method: 'HEAD',
+    headers,
+    signal: AbortSignal.timeout(PREFLIGHT_TIMEOUT_MS),
+  }).catch(() => null);
+
+  if (headRes && headRes.status === 401 && isSupabaseConfigured()) {
+    headers = await getAuthHeaders(true);
+    if (headers.Authorization) {
+      headRes = await fetch(preflightUrl, {
+        method: 'HEAD',
+        headers,
+        signal: AbortSignal.timeout(PREFLIGHT_TIMEOUT_MS),
+      }).catch(() => null);
+    }
+  }
+
   if (!headRes) throw new Error('Download failed — could not reach the download server. Check your connection and try again.');
   if (headRes.status === 401) throw new Error('Please log in first, then tap Download again.');
-  if (headRes.status === 403) throw new Error('Download is not available for this title right now.');
+  if (headRes.status === 403) throw new Error('Download needs an active plan — get VIP or ask the admin for free access.');
   if (!headRes.ok) throw new Error('Download failed — the file could not be reached. Please try again.');
 
   // Native browser download: plain anchor to the redirect endpoint.

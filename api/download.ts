@@ -238,7 +238,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (incomingRange) upstreamHeaders['Range'] = incomingRange;
 
     const upstream = await fetch(parsed.toString(), {
-      method: isHead ? 'HEAD' : 'GET',
+      method: isHead || redirectMode ? 'HEAD' : 'GET',
       headers: upstreamHeaders,
       redirect: 'follow',
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
@@ -249,7 +249,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       return res.status(403).json({ success: false, message: 'Download host is not allowed.' });
     }
 
-    if (!upstream.ok || !upstream.body) {
+    if (!upstream.ok || (!isHead && !redirectMode && !upstream.body)) {
       return res.status(upstream.status || 502).json({
         success: false,
         message: 'Unable to fetch video file for download.',
@@ -274,6 +274,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     // so the subsequent native browser download can authenticate.
     if (isHead) {
       res.setHeader('X-Download-Ticket', mintTicket(uid, rawUrl, safeFilename));
+      res.setHeader('Access-Control-Expose-Headers', 'X-Download-Ticket');
       res.setHeader('Content-Type', contentType);
       res.setHeader('Content-Disposition', `attachment; filename="${safeFilename}"`);
       res.setHeader('Cache-Control', 'no-store');
@@ -299,6 +300,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       res.setHeader('Content-Length', contentLength);
     }
 
+    if (!upstream.body) {
+      return res.status(502).json({ success: false, message: 'Unable to fetch video file for download.' });
+    }
     const reader = upstream.body.getReader();
     let streamed = 0;
     while (true) {

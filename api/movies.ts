@@ -66,10 +66,10 @@ function isAdultUpstreamUrl(input: string | URL): boolean {
     return /(?:^|\/)adult(?:[/ ?#]|$)/i.test(String(input));
   }
 }
-function persistMovies(movies: Array<Record<string, any>>) {
+async function persistMovies(movies: Array<Record<string, any>>): Promise<number> {
   const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
   const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_ANON_KEY;
-  if (!supabaseUrl || !supabaseKey || movies.length === 0) return;
+  if (!supabaseUrl || !supabaseKey || movies.length === 0) return 0;
   try {
     const supabase = createClient(supabaseUrl, supabaseKey, { auth: { persistSession: false } });
     const CATGENRE: Record<string, string[]> = { '1': ['Action'], '2': ['Horror'], '5': ['Thriller', 'Mystery'], '7': ['Fantasy', 'Adventure'], '9': ['Comedy'], '12': ['Crime', 'Mystery'], '13': ['Adventure', 'Family'], '14': ['Sci Fi'], '15': ['Romance'], '17': ['Drama'], '18': ['Biography', 'Drama'], '19': ['Thriller', 'Action'], '20': ['Animation'], '25': ['Drama'], '26': ['Documentary'] };
@@ -102,14 +102,18 @@ function persistMovies(movies: Array<Record<string, any>>) {
         last_synced_at: new Date().toISOString(),
       };
     }).filter(r => r.external_movie_id && r.title);
-    if (rows.length === 0) return;
-    // chunked, best-effort
-    (async () => {
-      for (let i = 0; i < rows.length; i += 500) {
-        try { await supabase.from('movies').upsert(rows.slice(i, i + 500), { onConflict: 'external_movie_id', ignoreDuplicates: false }); } catch { /* ignore */ }
-      }
-    })();
-  } catch { /* ignore */ }
+    if (rows.length === 0) return 0;
+    // AWAITED chunked upsert. The previous fire-and-forget IIFE was killed
+    // when the serverless function returned, so harvested titles never
+    // landed in the catalogue (sync added 0 despite 199 live searches).
+    let saved = 0;
+    for (let i = 0; i < rows.length; i += 500) {
+      const { error } = await supabase.from('movies').upsert(rows.slice(i, i + 500), { onConflict: 'external_movie_id', ignoreDuplicates: false });
+      if (!error) saved += Math.min(500, rows.length - i);
+      else console.error('[persistMovies] upsert failed:', error.message);
+    }
+    return saved;
+  } catch (e) { console.error('[persistMovies] failed:', e); return 0; }
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
@@ -195,7 +199,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
       movies = movies.filter((m: any) => !isAdultContent(m));
       if (movies.length > 0) {
-        persistMovies(movies as Array<Record<string, any>>);
+        await persistMovies(movies as Array<Record<string, any>>);
         return res.status(200).json({
           success: true,
           source: 'live_api',

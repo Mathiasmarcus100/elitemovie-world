@@ -6,11 +6,13 @@ import { Movie } from '../lib/movie-api-types';
 import { VideoPlayer } from '../components/player/VideoPlayer';
 import { useAuth } from '../lib/auth';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
+import { usePaymentModal } from '../components/payment/PaymentModal';
 import { startMovieDownload } from '../lib/download';
 
 export const MovieDetails: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const { user, hasActiveAccess } = useAuth();
+  const { openPaymentModal } = usePaymentModal();
   const [movie, setMovie] = useState<Movie | null>(null);
   const [loading, setLoading] = useState(true);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -67,7 +69,7 @@ export const MovieDetails: React.FC = () => {
       return;
     }
     if (!hasActiveAccess) {
-      setDownloadMsg('⚠ Download needs an active plan — get VIP or ask the admin for free access.');
+      openPaymentModal();
       return;
     }
 
@@ -166,11 +168,20 @@ export const MovieDetails: React.FC = () => {
   return (
     <div className="w-[95%] lg:w-[85%] mx-auto py-8 space-y-8">
       {!hasActiveAccess && (
-        <div className="flex items-center gap-3 px-4 py-3 rounded-sm bg-amber-500/10 border border-amber-500/40">
-          <Lock className="w-5 h-5 text-amber-500 shrink-0" />
-          <p className="text-xs text-amber-300 font-semibold">
-            🔒 Stream & download are locked — get a VIP subscription or ask the admin to grant you free access. You can still browse the full catalogue.
-          </p>
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-sm bg-amber-500/10 border border-amber-500/40">
+          <div className="flex items-center gap-3">
+            <Lock className="w-5 h-5 text-amber-500 shrink-0" />
+            <p className="text-xs text-amber-300 font-semibold">
+              🔒 Stream &amp; download are locked — get a VIP subscription or ask the admin to grant you free access.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => openPaymentModal()}
+            className="px-3.5 py-1.5 rounded bg-amber-500 hover:bg-amber-400 text-black font-bold text-xs transition-colors shrink-0"
+          >
+            Pay / Get VIP
+          </button>
         </div>
       )}
       

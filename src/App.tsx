@@ -27,12 +27,14 @@ import { ResetPassword } from './pages/ResetPassword';
 import { Admin } from './pages/Admin';
 import { AdminMovieGate } from './components/auth/AdminMovieGate';
 import { PwaInstallBanner } from './components/pwa/PwaInstallBanner';
+import { PaymentModalProvider } from './components/payment/PaymentModal';
 
 export function App() {
   return (
     <AuthProvider>
       <Router>
-        <div className="min-h-screen flex flex-col bg-[#0a0a0c] text-white selection:bg-rose-600 selection:text-white">
+        <PaymentModalProvider>
+          <div className="min-h-screen flex flex-col bg-[#0a0a0c] text-white selection:bg-rose-600 selection:text-white">
           <ScrollToTop />
           <Navbar />
           <NotificationPopup />
@@ -57,6 +59,7 @@ export function App() {
           </main>
           <Footer />
         </div>
+        </PaymentModalProvider>
       </Router>
     </AuthProvider>
   );

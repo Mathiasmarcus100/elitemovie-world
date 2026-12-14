@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
 import { useAuth } from '../lib/auth';
 import { Link, useSearchParams } from 'react-router-dom';
+import { usePaymentModal } from '../components/payment/PaymentModal';
 
 export const Profile: React.FC = () => {
   const { user, subscription, logout, updateProfile, changePassword, hasFreeAccess } = useAuth();
+  const { openPaymentModal } = usePaymentModal();
   const [searchParams] = useSearchParams();
   const initialTab = searchParams.get('tab') === 'password' ? 'password' : 'profile';
   const [tab, setTab] = useState<'profile' | 'password'>(initialTab);
@@ -101,12 +103,13 @@ export const Profile: React.FC = () => {
                 🎁 Global Free Plan is ON
               </div>
             )}
-            <Link
-              to="/subscription"
+            <button
+              type="button"
+              onClick={() => openPaymentModal()}
               className="block mt-2 w-full py-2 text-center bg-amber-600 hover:bg-amber-500 text-white font-bold rounded text-[11px] transition-colors"
             >
               Manage Subscription
-            </Link>
+            </button>
           </div>
 
           {/* Tabs */}

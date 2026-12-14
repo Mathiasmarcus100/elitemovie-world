@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../lib/auth';
 import { GENRES_LIST, VJ_LIST } from '../../lib/movie-api-mappers';
 import { Bell } from 'lucide-react';
+import { usePaymentModal } from '../payment/PaymentModal';
 
 export const Navbar: React.FC = () => {
   const [openDropdown, setOpenDropdown] = useState<'genre' | 'vj' | 'account' | 'notifications' | null>(null);
@@ -10,6 +11,7 @@ export const Navbar: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [showSearchInput, setShowSearchInput] = useState(false);
   const { user, logout, notifications, unreadCount, markAllNotificationsRead } = useAuth();
+  const { openPaymentModal } = usePaymentModal();
   const navigate = useNavigate();
   const navRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -231,9 +233,13 @@ export const Navbar: React.FC = () => {
                       <Link to="/my-list" onClick={() => setOpenDropdown(null)} className="block px-3 py-2 text-xs text-gray-300 hover:text-green-400 hover:bg-white/5 rounded">
                         🔖 Watchlist
                       </Link>
-                      <Link to="/subscription" onClick={() => setOpenDropdown(null)} className="block px-3 py-2 text-xs text-amber-400 hover:text-amber-300 hover:bg-white/5 rounded">
+                      <button
+                        type="button"
+                        onClick={() => { setOpenDropdown(null); openPaymentModal(); }}
+                        className="w-full text-left block px-3 py-2 text-xs text-amber-400 hover:text-amber-300 hover:bg-white/5 rounded"
+                      >
                         👑 VIP Subscription
-                      </Link>
+                      </button>
                       {user.role === 'admin' && (
                         <Link to="/admin" onClick={() => setOpenDropdown(null)} className="block px-3 py-2 text-xs text-rose-400 hover:text-rose-300 hover:bg-white/5 rounded">
                           🛡 Admin Panel
@@ -378,7 +384,13 @@ export const Navbar: React.FC = () => {
                 <Link to="/my-list" onClick={() => setMobileMenuOpen(false)} className="block px-3 py-2 rounded hover:text-green-500">Watchlist</Link>
               </>
             )}
-            <Link to="/subscription" onClick={() => setMobileMenuOpen(false)} className="block px-3 py-2 rounded text-amber-400">👑 VIP Subscription</Link>
+            <button
+              type="button"
+              onClick={() => { setMobileMenuOpen(false); openPaymentModal(); }}
+              className="w-full text-left block px-3 py-2 rounded text-amber-400"
+            >
+              👑 VIP Subscription
+            </button>
             {user ? (
               <>
                 <Link to="/profile" onClick={() => setMobileMenuOpen(false)} className="block px-3 py-2 rounded hover:text-green-500">⚙ Account Settings</Link>

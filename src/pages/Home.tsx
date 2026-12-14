@@ -5,6 +5,7 @@ import { movieApi } from '../lib/movie-api';
 import { Movie } from '../lib/movie-api-types';
 import { FAVOURITE_GENRES } from '../lib/movie-api-mappers';
 import { useAuth } from '../lib/auth';
+import { usePaymentModal } from '../components/payment/PaymentModal';
 
 const TYPEWRITER_ITEMS = [
   'EliteWatch UG',
@@ -22,6 +23,7 @@ const TYPEWRITER_ITEMS = [
 ];
 
 export const Home: React.FC = () => {
+  const { openPaymentModal } = usePaymentModal();
   const [typeIndex, setTypeIndex] = useState(0);
   const [latest, setLatest] = useState<Movie[]>([]);
   const [mostLiked, setMostLiked] = useState<Movie[]>([]);
@@ -110,12 +112,13 @@ export const Home: React.FC = () => {
             >
               Browse Movies
             </Link>
-            <Link
-              to="/subscription"
+            <button
+              type="button"
+              onClick={() => openPaymentModal()}
               className="p-3 px-8 border border-green-500 text-green-400 rounded-full bg-green-500/10 hover:bg-green-500 hover:text-white font-bold inline-block transition-all"
             >
               VIP Access (UGX)
-            </Link>
+            </button>
           </div>
         </div>
       </section>

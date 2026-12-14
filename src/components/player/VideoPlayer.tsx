@@ -48,12 +48,14 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showControls, setShowControls] = useState(true);
   const [hasError, setHasError] = useState(false);
+  const [errorDetail, setErrorDetail] = useState<string | null>(null);
   const [playbackRate, setPlaybackRate] = useState(1);
   const [showSpeedMenu, setShowSpeedMenu] = useState(false);
   const [rotated, setRotated] = useState(false);
   const [isBuffering, setIsBuffering] = useState(false);
   const [bufferedPct, setBufferedPct] = useState(0);
   const stallTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const appliedInitialProgress = useRef(false);
 
   const isAuthorizedStream = !!streamUrl;
 
@@ -83,15 +85,30 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     const video = videoRef.current;
     if (!video) return;
 
-    if (initialProgressSeconds > 0) video.currentTime = initialProgressSeconds;
+    setHasError(false);
+    setErrorDetail(null);
+    setIsPlaying(false);
+    setCurrentTime(0);
+    setDuration(0);
+    setBufferedPct(0);
+    appliedInitialProgress.current = false;
 
-    const handleLoadedMetadata = () => setDuration(video.duration);
+    const handleLoadedMetadata = () => {
+      if (Number.isFinite(video.duration)) setDuration(video.duration);
+      if (initialProgressSeconds > 0 && !appliedInitialProgress.current) {
+        appliedInitialProgress.current = true;
+        video.currentTime = initialProgressSeconds;
+      }
+    };
+    const handleDurationChange = () => {
+      if (Number.isFinite(video.duration)) setDuration(video.duration);
+    };
     const handleVolumeChangeEv = () => { setVolume(video.volume); setIsMuted(video.muted); };
     const handleTimeUpdate = () => {
       setCurrentTime(video.currentTime);
       if (onProgressRef.current) onProgressRef.current(Math.floor(video.currentTime), Math.floor(video.duration || 0));
     };
-    const handleEnded = () => setIsPlaying(false);
+    const handleEnded = () => { setIsPlaying(false); setIsBuffering(false); };
     // Buffering visibility: show spinner on waiting/stalled, hide once the
     // player has enough ahead. Also track buffered % for the timeline hint.
     const handleWaiting = () => { setIsBuffering(true); if (stallTimer.current) clearTimeout(stallTimer.current); };
@@ -99,7 +116,11 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     const handleCanPlay = () => {
       setIsBuffering(false);
       if (stallTimer.current) clearTimeout(stallTimer.current);
-      stallTimer.current = setTimeout(() => setIsBuffering(false), 400);
+    };
+    const handlePlaying = () => {
+      setIsPlaying(true);
+      setIsBuffering(false);
+      setHasError(false);
     };
     const handleProgress = () => {
       try {
@@ -119,13 +140,14 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     };
 
     video.addEventListener('loadedmetadata', handleLoadedMetadata);
+    video.addEventListener('durationchange', handleDurationChange);
     video.addEventListener('volumechange', handleVolumeChangeEv);
     video.addEventListener('timeupdate', handleTimeUpdate);
     video.addEventListener('ended', handleEnded);
     video.addEventListener('waiting', handleWaiting);
     video.addEventListener('stalled', handleStalled);
     video.addEventListener('canplay', handleCanPlay);
-    video.addEventListener('playing', handleCanPlay);
+    video.addEventListener('playing', handlePlaying);
     video.addEventListener('progress', handleProgress);
     document.addEventListener('fullscreenchange', handleFullscreenChange);
     document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
@@ -133,13 +155,14 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
 
     return () => {
       video.removeEventListener('loadedmetadata', handleLoadedMetadata);
-    video.removeEventListener('volumechange', handleVolumeChangeEv);
+      video.removeEventListener('durationchange', handleDurationChange);
+      video.removeEventListener('volumechange', handleVolumeChangeEv);
       video.removeEventListener('timeupdate', handleTimeUpdate);
       video.removeEventListener('ended', handleEnded);
       video.removeEventListener('waiting', handleWaiting);
       video.removeEventListener('stalled', handleStalled);
       video.removeEventListener('canplay', handleCanPlay);
-      video.removeEventListener('playing', handleCanPlay);
+      video.removeEventListener('playing', handlePlaying);
       video.removeEventListener('progress', handleProgress);
       document.removeEventListener('fullscreenchange', handleFullscreenChange);
       document.removeEventListener('webkitfullscreenchange', handleFullscreenChange);
@@ -233,7 +256,8 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
             await containerRef.current.requestFullscreen();
           }
           await so.lock('landscape');
-          setRotated(true);
+          setRotated(false);
+          resetHideTimer();
           return;
         } else if (!nextRotated && so.unlock) {
           so.unlock();
@@ -317,7 +341,20 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         onClick={togglePlay}
         onPlay={() => { setIsPlaying(true); setHasError(false); }}
         onPause={() => setIsPlaying(false)}
-        onError={() => setHasError(true)}
+        onError={() => {
+          const mediaErr = videoRef.current?.error;
+          const codeMsg =
+            mediaErr?.code === 2
+              ? 'Network error while loading video.'
+              : mediaErr?.code === 3
+                ? 'Video decoding failed.'
+                : mediaErr?.code === 4
+                  ? 'Video format or stream source is unavailable.'
+                  : 'Could not load this stream.';
+          setErrorDetail(codeMsg);
+          setIsBuffering(false);
+          setHasError(true);
+        }}
         playsInline
       />
 
@@ -350,15 +387,17 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
           <AlertCircle className="w-10 h-10 text-rose-500 mb-2" />
           <h4 className="text-base font-bold text-white">Playback Error</h4>
           <p className="text-xs text-neutral-400 mt-1 max-w-xs">
-            Could not load this stream. Try retrying or contact support on WhatsApp: 0741793565
+            {errorDetail || 'Could not load this stream.'} Try retrying or contact support on WhatsApp: 0741793565
           </p>
           <button
             type="button"
             onClick={() => {
               setHasError(false);
+              setErrorDetail(null);
+              setIsBuffering(true);
               if (videoRef.current) {
                 videoRef.current.load();
-                videoRef.current.play().catch(() => {});
+                videoRef.current.play().catch(() => setIsBuffering(false));
               }
             }}
             className="mt-3 px-4 py-1.5 rounded bg-green-600 hover:bg-green-500 text-white text-xs font-bold"

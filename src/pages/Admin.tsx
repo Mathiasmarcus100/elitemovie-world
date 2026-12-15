@@ -262,18 +262,30 @@ export const Admin: React.FC = () => {
     setTimeout(() => setPriceSaveMsg(''), 3000);
   };
 
-  const sendNotification = () => {
+  const [notifSending, setNotifSending] = useState(false);
+
+  const sendNotification = async () => {
     if (!notifTitle.trim() || !notifMsg.trim()) {
       setNotifSent('Please fill in both title and message.');
       return;
     }
-    addNotification({
-      user_id: notifTarget === 'all' ? 'all' : notifUserId.trim() || 'all',
+    if (notifTarget === 'individual' && !notifUserId.trim()) {
+      setNotifSent('Enter a user ID (or tap a user in the Users tab) for individual notifications.');
+      return;
+    }
+    setNotifSending(true);
+    setNotifSent('Sending…');
+    const result = await addNotification({
+      user_id: notifTarget === 'all' ? 'all' : notifUserId.trim(),
       title: notifTitle.trim(),
       message: notifMsg.trim(),
       sent_by_admin: user?.username,
     });
-
+    setNotifSending(false);
+    if (!result.success) {
+      setNotifSent(`✗ Not sent: ${result.error || 'unknown error'}`);
+      return;
+    }
     setNotifSent(`✓ Notification "${notifTitle}" sent to ${notifTarget === 'all' ? 'all users' : 'user ' + notifUserId}!`);
     setNotifTitle('');
     setNotifMsg('');
@@ -468,7 +480,7 @@ export const Admin: React.FC = () => {
                 type="text"
                 value={notifUserId}
                 onChange={e => setNotifUserId(e.target.value)}
-                placeholder="User ID or username"
+                placeholder="User ID (tap a user in the Users tab to fill this)"
                 className="w-full bg-[#010318] text-white text-sm rounded p-3 border border-gray-700 focus:outline-none focus:border-green-500"
               />
             )}
@@ -496,11 +508,12 @@ export const Admin: React.FC = () => {
             )}
 
             <button
-              onClick={sendNotification}
-              className="flex items-center gap-2 px-5 py-2.5 bg-green-600 hover:bg-green-500 text-white font-bold text-xs rounded transition-colors"
+              onClick={() => void sendNotification()}
+              disabled={notifSending}
+              className="flex items-center gap-2 px-5 py-2.5 bg-green-600 hover:bg-green-500 text-white font-bold text-xs rounded transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <Send className="w-3.5 h-3.5" />
-              Send Notification
+              {notifSending ? 'Sending…' : 'Send Notification'}
             </button>
           </div>
         </div>

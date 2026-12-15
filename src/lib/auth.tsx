@@ -1,4 +1,4 @@
-import { useState, useEffect, createContext, useContext, ReactNode } from 'react';
+import { useState, useEffect, useRef, createContext, useContext, ReactNode } from 'react';
 import { UserProfile, Subscription, Notification } from './movie-api-types';
 import { supabase, isSupabaseConfigured } from './supabase';
 
@@ -26,7 +26,8 @@ interface AuthContextType {
   refreshFreePlanSetting: () => Promise<void>;
   markNotificationRead: (id: string) => void;
   markAllNotificationsRead: () => void;
-  addNotification: (notif: Omit<Notification, 'id' | 'created_at' | 'read'>) => void;
+  refreshNotifications: () => Promise<void>;
+  addNotification: (notif: Omit<Notification, 'id' | 'created_at' | 'read'>) => Promise<{ success: boolean; error?: string; notification?: Notification }>;
 }
 
 export interface RegisterData {
@@ -101,6 +102,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try { return localStorage.getItem('ew_free_plan_enabled') === 'true'; } catch { return false; }
   });
   const [notifications, setNotifications] = useState<Notification[]>([]);
+  const refreshNotificationsRef = useRef<() => Promise<void>>(async () => {});
   const [loading, setLoading] = useState(false);
   const [rememberMe, setRememberMe] = useState<boolean>(() => {
     try { return !sessionStorage.getItem('ew_user') || !!localStorage.getItem('ew_user'); } catch { return true; }
@@ -155,37 +157,65 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Load notifications on mount / user change (including Supabase broadcast)
+  // Notifications load through /api/notifications (service-role server
+  // endpoint). The direct anon read/insert is unreliable on this project:
+  // the admin_users RLS recursion (42P17) blocks reads, and the previous
+  // fire-and-forget insert swallowed write failures, so the admin UI said
+  // "sent" while nothing reached users. The server endpoint bypasses the
+  // broken policy and returns real errors.
   useEffect(() => {
     const uid = user?.id || 'guest';
     const localNotifs = loadNotifications(uid);
     setNotifications(localNotifs);
 
+    let cancelled = false;
+    const refresh = async () => {
+      try {
+        let token = '';
+        if (isSupabaseConfigured() && user?.id) {
+          const { data: sessionData } = await supabase.auth.getSession();
+          token = sessionData?.session?.access_token || '';
+        }
+        const headers: Record<string, string> = {};
+        if (token) headers.Authorization = `Bearer ${token}`;
+        const res = await fetch('/api/notifications', { headers, cache: 'no-store' });
+        if (!res.ok || cancelled) return;
+        const json = await res.json().catch(() => ({}));
+        const serverNotifs: Notification[] = Array.isArray(json.notifications) ? json.notifications : [];
+        if (cancelled) return;
+        // Preserve locally-marked-read state for ids the server has not
+        // PATCHed yet (by-id read marking is also sent to the server).
+        const localReadIds = new Set(localNotifs.filter(n => n.read).map(n => n.id));
+        const merged = serverNotifs.map(n => ({ ...n, read: n.read || localReadIds.has(n.id) }));
+        setNotifications(merged);
+        saveNotifications(merged);
+      } catch { /* keep last-known notifications on transient errors */ }
+    };
+    refreshNotificationsRef.current = refresh;
+    void refresh();
+
+    const onFocus = () => { if (!document.hidden) void refresh(); };
+    window.addEventListener('focus', onFocus);
+    const poll = window.setInterval(() => { if (!document.hidden) void refresh(); }, 30000);
+
+    // Realtime push when Supabase is configured; polling above is the
+    // fallback (realtime may be unavailable until the table is added to
+    // the publication, which is a dashboard step).
+    let channel: ReturnType<typeof supabase.channel> | null = null;
     if (isSupabaseConfigured()) {
-      const filter = user ? `target_user_id.eq.all,target_user_id.eq.${user.id}` : 'target_user_id.eq.all';
-      supabase
-        .from('notifications')
-        .select('*')
-        .or(filter)
-        .order('created_at', { ascending: false })
-        .limit(30)
-        .then(({ data }) => {
-          if (data && data.length > 0) {
-            const readIds = new Set(localNotifs.filter(n => n.read).map(n => n.id));
-            const mapped: Notification[] = data.map((row: Record<string, unknown>) => ({
-              id: String(row.id),
-              user_id: String(row.target_user_id || 'all'),
-              title: String(row.title || ''),
-              message: String(row.message || ''),
-              sent_by_admin: row.sent_by_admin ? String(row.sent_by_admin) : undefined,
-              read: readIds.has(String(row.id)) || (Array.isArray(row.read_by) && user ? row.read_by.includes(user.id) : false),
-              created_at: String(row.created_at || new Date().toISOString()),
-            }));
-            setNotifications(mapped);
-            saveNotifications(mapped);
-          }
-        });
+      channel = supabase
+        .channel(`notifications-${uid}`)
+        .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications' }, () => { void refresh(); })
+        .subscribe();
     }
+
+    return () => {
+      cancelled = true;
+      window.removeEventListener('focus', onFocus);
+      window.clearInterval(poll);
+      if (channel) void supabase.removeChannel(channel);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id]);
 
   // Refresh role / free_access from the DB whenever the signed-in user
@@ -641,12 +671,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // (site_settings.free_plan_enabled). Kept as a no-op for compatibility.
   const grantFreeAccess = async (_userId: string) => { /* no-op: use global toggle */ };
 
+  const refreshNotifications = async () => { await refreshNotificationsRef.current(); };
+
+  const persistReadState = async (ids: string[] | 'all') => {
+    try {
+      if (!user?.id || !isSupabaseConfigured()) return;
+      const { data: sessionData } = await supabase.auth.getSession();
+      const token = sessionData?.session?.access_token;
+      if (!token) return;
+      await fetch('/api/notifications', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify(ids === 'all' ? { all: true } : { ids }),
+      });
+    } catch { /* local read-state already applied */ }
+  };
+
   const markNotificationRead = (id: string) => {
     setNotifications(prev => {
       const updated = prev.map(n => n.id === id ? { ...n, read: true } : n);
       saveNotifications(updated);
       return updated;
     });
+    void persistReadState([id]);
   };
 
   const markAllNotificationsRead = () => {
@@ -655,28 +702,43 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       saveNotifications(updated);
       return updated;
     });
+    void persistReadState('all');
   };
 
-  const addNotification = (notif: Omit<Notification, 'id' | 'created_at' | 'read'>) => {
-    const newNotif: Notification = {
-      ...notif,
-      id: 'notif-' + Math.random().toString(36).substring(7),
-      read: false,
-      created_at: new Date().toISOString(),
-    };
-    if (isSupabaseConfigured()) {
-      supabase.from('notifications').insert({
-        target_user_id: notif.user_id || 'all',
-        title: notif.title,
-        message: notif.message,
-        sent_by_admin: notif.sent_by_admin,
-      }).then(() => {});
+  const addNotification = async (notif: Omit<Notification, 'id' | 'created_at' | 'read'>): Promise<{ success: boolean; error?: string; notification?: Notification }> => {
+    try {
+      if (!isSupabaseConfigured()) {
+        return { success: false, error: 'Supabase is not configured on this deployment.' };
+      }
+      const { data: sessionData } = await supabase.auth.getSession();
+      const token = sessionData?.session?.access_token;
+      if (!token) return { success: false, error: 'Admin session expired. Log in again and retry.' };
+      const res = await fetch('/api/notifications', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          title: notif.title,
+          message: notif.message,
+          targetUserId: notif.user_id || 'all',
+          sentByAdmin: notif.sent_by_admin,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || json.success === false) {
+        return { success: false, error: String(json.message || `Failed to send notification (HTTP ${res.status}).`) };
+      }
+      const saved: Notification = json.notification;
+      if (saved) {
+        setNotifications(prev => {
+          const updated = [saved, ...prev];
+          saveNotifications(updated);
+          return updated;
+        });
+      }
+      return { success: true, notification: saved };
+    } catch (err: unknown) {
+      return { success: false, error: err instanceof Error ? err.message : 'Failed to send notification.' };
     }
-    setNotifications(prev => {
-      const updated = [newNotif, ...prev];
-      saveNotifications(updated);
-      return updated;
-    });
   };
 
   return (
@@ -704,6 +766,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       refreshFreePlanSetting,
       markNotificationRead,
       markAllNotificationsRead,
+      refreshNotifications,
       addNotification,
     }}>
       {children}

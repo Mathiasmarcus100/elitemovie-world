@@ -51,7 +51,8 @@ class MovieApiClient {
   }
 
   /**
-   * Additive merge: appends new movies without deleting existing ones
+   * Additive merge + update: inserts new movies and updates existing ones
+   * when newer metadata (timestamp or stream_url) arrives from live API.
    */
   private addMovies(newMovies: Movie[]): number {
     let added = 0;
@@ -61,6 +62,18 @@ class MovieApiClient {
         this.masterCatalog.push(m);
         this.catalogIds.add(m.external_movie_id);
         added++;
+      } else {
+        const idx = this.masterCatalog.findIndex(x => x.external_movie_id === m.external_movie_id);
+        if (idx !== -1) {
+          const existing = this.masterCatalog[idx];
+          const nextTs = m.timestamp && !existing.timestamp ? m.timestamp : existing.timestamp;
+          const nextStream = m.stream_url && (!existing.stream_url || /shacks\.tech/i.test(existing.stream_url))
+            ? m.stream_url
+            : existing.stream_url;
+          if (nextTs !== existing.timestamp || nextStream !== existing.stream_url) {
+            this.masterCatalog[idx] = { ...existing, timestamp: nextTs, stream_url: nextStream };
+          }
+        }
       }
     }
     return added;
@@ -115,16 +128,38 @@ class MovieApiClient {
   async fetchFromApi(): Promise<{ added: number; total: number }> {
     let added = this.loadLocal();
 
-    try {
-      const res = await fetch('/api/movies?source=cache&limit=1000&page=1', { signal: AbortSignal.timeout(8000) });
-      if (res.ok) {
-        const json = await res.json();
+    const [cacheRes, liveRes] = await Promise.allSettled([
+      fetch('/api/movies?source=cache&limit=1000&page=1', { cache: 'no-store', signal: AbortSignal.timeout(8000) }),
+      fetch('/api/movies?limit=120', { cache: 'no-store', signal: AbortSignal.timeout(8000) }),
+    ]);
+
+    if (cacheRes.status === 'fulfilled' && cacheRes.value.ok) {
+      try {
+        const json = await cacheRes.value.json();
         if (typeof json.total === 'number' && json.total > 0) this.dbTotal = json.total;
         if (Array.isArray(json.data) && json.data.length > 0) {
           added += this.addMovies((json.data as RawCatalogMovie[]).map(mapRawToMovie));
         }
-      }
-    } catch { /* offline — bundled/local catalog still renders */ }
+      } catch { /* ignore */ }
+    }
+
+    if (liveRes.status === 'fulfilled' && liveRes.value.ok) {
+      try {
+        const json = await liveRes.value.json();
+        if (Array.isArray(json.data) && json.data.length > 0) {
+          const baseMs = Date.now();
+          const mappedLive = (json.data as RawCatalogMovie[]).map((raw, idx) => {
+            const m = mapRawToMovie(raw);
+            // Preserve upstream newest-first order even when an item omits `timestamp`
+            if (!m.timestamp) {
+              m.timestamp = new Date(baseMs - idx * 1000).toISOString();
+            }
+            return m;
+          });
+          added += this.addMovies(mappedLive);
+        }
+      } catch { /* ignore */ }
+    }
 
     this.persistLocal();
 

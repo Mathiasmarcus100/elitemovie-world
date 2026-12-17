@@ -55,6 +55,8 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   const [isBuffering, setIsBuffering] = useState(false);
   const [bufferedPct, setBufferedPct] = useState(0);
   const [downloadNotice, setDownloadNotice] = useState<string | null>(null);
+  const [activeSrc, setActiveSrc] = useState<string | undefined>(streamUrl);
+  const triedFallbackRef = useRef(false);
   const stallTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const appliedInitialProgress = useRef(false);
   const initialProgressRef = useRef(initialProgressSeconds);
@@ -85,6 +87,11 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     }
     return () => { if (hideTimer.current) clearTimeout(hideTimer.current); };
   }, [isPlaying]);
+
+  useEffect(() => {
+    setActiveSrc(streamUrl);
+    triedFallbackRef.current = false;
+  }, [streamUrl]);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -177,7 +184,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       document.removeEventListener('webkitfullscreenchange', handleFullscreenChange);
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [streamUrl]);
+  }, [activeSrc]);
 
   const togglePlay = () => {
     const video = videoRef.current;
@@ -346,7 +353,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       >
       <video
         ref={videoRef}
-        src={streamUrl}
+        src={activeSrc}
         poster={poster}
         autoPlay
         preload="auto"
@@ -355,6 +362,13 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         onPlay={() => { setIsPlaying(true); setHasError(false); }}
         onPause={() => setIsPlaying(false)}
         onError={() => {
+          // If /stream/<id> fails (e.g. upstream returned HTML/502), try /download/<id> once before failing
+          if (activeSrc && /\/stream\//i.test(activeSrc) && !triedFallbackRef.current) {
+            triedFallbackRef.current = true;
+            setActiveSrc(activeSrc.replace(/\/stream\//i, '/download/'));
+            setIsBuffering(true);
+            return;
+          }
           const mediaErr = videoRef.current?.error;
           const codeMsg =
             mediaErr?.code === 2

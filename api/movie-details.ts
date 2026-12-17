@@ -118,7 +118,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       .maybeSingle();
 
     if (data && !isAdultContent(data)) {
-      return res.status(200).json({ success: true, source: 'cached_db', data });
+      const rawUrl = String((data as Record<string, any>).stream_url || '');
+      let normalized = data as Record<string, any>;
+      if (/shacks\.tech/i.test(rawUrl)) {
+        const shaMatch = rawUrl.match(/\/stream\/(sha-[^/?#]+)/i);
+        normalized = {
+          ...normalized,
+          stream_url: shaMatch ? `${baseUrl}/stream/${shaMatch[1]}${apiKey ? `?apikey=${apiKey}` : ''}` : '',
+        };
+      }
+      return res.status(200).json({ success: true, source: 'cached_db', data: normalized });
     }
   }
 

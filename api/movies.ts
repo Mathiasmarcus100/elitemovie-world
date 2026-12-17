@@ -116,6 +116,19 @@ async function persistMovies(movies: Array<Record<string, any>>): Promise<number
   } catch (e) { console.error('[persistMovies] failed:', e); return 0; }
 }
 
+function normalizeCachedRow(row: Record<string, any>, baseUrl: string, apiKey?: string): Record<string, any> {
+  const url = String(row.stream_url || '');
+  if (!url || !/shacks\.tech/i.test(url)) return row;
+  const shaMatch = url.match(/\/stream\/(sha-[^/?#]+)/i);
+  if (shaMatch) {
+    return {
+      ...row,
+      stream_url: `${baseUrl}/stream/${shaMatch[1]}${apiKey ? `?apikey=${apiKey}` : ''}`,
+    };
+  }
+  return { ...row, stream_url: '' };
+}
+
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   const { q, search, genre, vj, type, limit, source } = req.query;
   const searchTerm = String(q || search || '').trim();
@@ -166,7 +179,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         if (vj && typeof vj === 'string' && vj !== 'All VJs') query = query.ilike('vj_name', `%${vj.replace(/^vj\s+/i, '')}%`);
         if (type && typeof type === 'string' && type !== 'all') query = query.eq('type', type);
         const { data, count } = await query;
-        const safeData = (data || []).filter((row: any) => !isAdultContent(row));
+        const safeData = (data || [])
+          .filter((row: any) => !isAdultContent(row))
+          .map((row: any) => normalizeCachedRow(row, baseUrl, apiKey));
         // total must be the full filtered DB count (exact count from query),
         // NOT this page's row count — otherwise the UI shows e.g. '1000' for a 27k catalogue.
         // Adult rows filtered from this page are negligible, so count stands.

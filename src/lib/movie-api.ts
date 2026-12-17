@@ -79,7 +79,7 @@ class MovieApiClient {
    */
   // Local persistence: repeat visits render instantly from localStorage;
   // the server cache (source=cache) refreshes in as few requests as possible.
-  private static LS_KEY = 'ew_catalog_v3';
+  private static LS_KEY = 'ew_catalog_v4';
   private static LS_MAX = 4000; // keep under typical 5MB quota with descriptions trimmed
 
   private persistLocal() {
@@ -365,44 +365,59 @@ class MovieApiClient {
    * numeric stream URL, refresh it by title via the live search proxy.
    */
   private async refreshLegacyStream(movie: Movie): Promise<Movie> {
-    const legacy =
-      !movie.stream_url ||
-      /\/stream\/\d+(?:[/?#]|$)/.test(movie.stream_url) ||
-      /movie-api\.shacks\.tech/i.test(movie.stream_url);
-    if (!legacy) return movie;
+    const isLegacyUrl = (u?: string) =>
+      !u || /\/stream\/\d+(?:[/?#]|$)/.test(u) || /movie-api\.shacks\.tech/i.test(u);
+    if (!isLegacyUrl(movie.stream_url)) return movie;
+
+    // 1. Try exact ID lookup on /api/movie-details first
+    try {
+      const detRes = await fetch(`/api/movie-details?id=${encodeURIComponent(movie.external_movie_id)}`, {
+        signal: AbortSignal.timeout(5000),
+      });
+      if (detRes.ok) {
+        const detJson = await detRes.json();
+        if (detJson.data && detJson.data.title) {
+          const mapped = mapRawToMovie(detJson.data as RawCatalogMovie);
+          if (!isLegacyUrl(mapped.stream_url)) {
+            return { ...movie, ...mapped, id: movie.id, external_movie_id: movie.external_movie_id };
+          }
+        }
+      }
+    } catch { /* fall through to title search */ }
+
+    // 2. Fallback: search by title on the live proxy
     try {
       const res = await fetch(`/api/movies?q=${encodeURIComponent(movie.title)}`, {
         signal: AbortSignal.timeout(6000),
       });
-      if (!res.ok) return movie;
-      const json = await res.json();
-      const rawList: RawCatalogMovie[] = Array.isArray(json.data) ? json.data : [];
-      const raw =
-        rawList.find(m => (m.title || '').toLowerCase() === movie.title.toLowerCase()) ||
-        rawList.find(m => (m.title || '').toLowerCase().includes(movie.title.toLowerCase())) ||
-        rawList[0];
-      if (!raw) return movie;
-      const mapped = mapRawToMovie(raw);
-      if (
-        !mapped.stream_url ||
-        /\/stream\/\d+(?:[/?#]|$)/.test(mapped.stream_url) ||
-        /movie-api\.shacks\.tech/i.test(mapped.stream_url)
-      ) return movie;
-      // Keep the existing route id/external id for link stability; refresh media fields.
-      return {
-        ...movie,
-        title: mapped.title,
-        description: mapped.description,
-        poster_url: mapped.poster_url,
-        backdrop_url: mapped.backdrop_url,
-        genre: mapped.genre,
-        vj_name: mapped.vj_name,
-        duration_minutes: mapped.duration_minutes,
-        stream_url: mapped.stream_url,
-      };
-    } catch {
-      return movie;
-    }
+      if (res.ok) {
+        const json = await res.json();
+        const rawList: RawCatalogMovie[] = Array.isArray(json.data) ? json.data : [];
+        const raw =
+          rawList.find(m => (m.title || '').toLowerCase() === movie.title.toLowerCase()) ||
+          rawList.find(m => (m.title || '').toLowerCase().includes(movie.title.toLowerCase())) ||
+          rawList[0];
+        if (raw) {
+          const mapped = mapRawToMovie(raw);
+          if (!isLegacyUrl(mapped.stream_url)) {
+            return {
+              ...movie,
+              title: mapped.title,
+              description: mapped.description,
+              poster_url: mapped.poster_url,
+              backdrop_url: mapped.backdrop_url,
+              genre: mapped.genre,
+              vj_name: mapped.vj_name,
+              duration_minutes: mapped.duration_minutes,
+              stream_url: mapped.stream_url,
+            };
+          }
+        }
+      }
+    } catch { /* ignore */ }
+
+    // Never return a dead shacks.tech URL to the player
+    return { ...movie, stream_url: '' };
   }
 
   /**

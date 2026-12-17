@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
+import { Bell, CheckCheck } from 'lucide-react';
+import { useAuth } from '../lib/auth';
 
 interface HistoryRecord {
   external_movie_id: string;
@@ -12,9 +14,14 @@ interface HistoryRecord {
 }
 
 export const WatchHistory: React.FC = () => {
+  const { notifications, unreadCount, markNotificationRead, markAllNotificationsRead } = useAuth();
   const [history, setHistory] = useState<HistoryRecord[]>(() => {
-    const saved = localStorage.getItem('em_history');
-    return saved ? JSON.parse(saved) : [];
+    try {
+      const saved = localStorage.getItem('em_history');
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
   });
 
   const clearHistory = () => {
@@ -45,6 +52,46 @@ export const WatchHistory: React.FC = () => {
           >
             Clear History
           </button>
+        )}
+      </div>
+
+      {/* Notifications Section */}
+      <div className="space-y-3">
+        <div className="flex items-center justify-between">
+          <h2 className="text-sm font-bold text-white flex items-center gap-2">
+            <Bell className="w-4 h-4 text-green-400" />
+            Notifications {unreadCount > 0 && <span className="px-2 py-0.5 rounded-full bg-green-500/20 text-green-300 text-[10px]">{unreadCount} unread</span>}
+          </h2>
+          {unreadCount > 0 && (
+            <button
+              onClick={markAllNotificationsRead}
+              className="inline-flex items-center gap-1 text-xs text-green-400 hover:text-green-300 font-semibold"
+            >
+              <CheckCheck className="w-3.5 h-3.5" />
+              Mark all read
+            </button>
+          )}
+        </div>
+        {notifications.length === 0 ? (
+          <div className="p-6 text-center bg-[#060817] rounded border border-gray-800 text-xs text-gray-500">
+            No notifications yet.
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {notifications.map(n => (
+              <div
+                key={n.id}
+                onClick={() => !n.read && markNotificationRead(n.id)}
+                className={`p-4 rounded-sm border transition-colors ${n.read ? 'bg-[#060817] border-gray-800' : 'bg-green-500/10 border-green-500/40 cursor-pointer'}`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-xs font-bold text-white">{n.title}</h3>
+                  <span className="text-[10px] text-gray-500">{new Date(n.created_at).toLocaleString()}</span>
+                </div>
+                <p className="text-xs text-gray-300 mt-1 whitespace-pre-wrap">{n.message}</p>
+              </div>
+            ))}
+          </div>
         )}
       </div>
 

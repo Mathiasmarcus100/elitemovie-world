@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { Download, Lock } from 'lucide-react';
 import { movieApi } from '../lib/movie-api';
@@ -18,6 +18,8 @@ export const MovieDetails: React.FC = () => {
   const [isPlaying, setIsPlaying] = useState(false);
   const [inMyList, setInMyList] = useState(false);
   const [downloadMsg, setDownloadMsg] = useState('');
+  const [initialProgress, setInitialProgress] = useState(0);
+  const lastSavedTimeRef = useRef(-15);
 
   useEffect(() => {
     async function load() {
@@ -39,6 +41,17 @@ export const MovieDetails: React.FC = () => {
       if (saved) {
         const set = new Set(JSON.parse(saved));
         setInMyList(set.has(movie.external_movie_id));
+      }
+      try {
+        const hist = JSON.parse(localStorage.getItem('em_history') || '[]') as Array<{
+          external_movie_id: string;
+          progress_seconds?: number;
+          completed?: boolean;
+        }>;
+        const found = hist.find(h => h.external_movie_id === movie.external_movie_id);
+        setInitialProgress(found && !found.completed && (found.progress_seconds || 0) > 5 ? (found.progress_seconds || 0) : 0);
+      } catch {
+        setInitialProgress(0);
       }
     }
   }, [movie]);
@@ -129,8 +142,9 @@ export const MovieDetails: React.FC = () => {
     filtered.unshift(historyItem);
     localStorage.setItem('em_history', JSON.stringify(filtered.slice(0, 30)));
 
-    // Throttle remote writes: save at most every ~15s of playback, plus on unmount handled by caller if needed.
-    if (user && isSupabaseConfigured() && progressSeconds % 15 === 0) {
+    // Throttle remote writes: save at most every ~15s of playback.
+    if (user && isSupabaseConfigured() && Math.abs(progressSeconds - lastSavedTimeRef.current) >= 15) {
+      lastSavedTimeRef.current = progressSeconds;
       supabase.from('watch_history').upsert(
         {
           user_id: user.id,
@@ -194,6 +208,7 @@ export const MovieDetails: React.FC = () => {
             title={movie.title}
             vjName={movie.vj_name}
             onProgress={handleProgress}
+            initialProgressSeconds={initialProgress}
           />
           <div className="flex justify-end">
             <button

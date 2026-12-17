@@ -186,6 +186,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         // Preserve locally-marked-read state for ids the server has not
         // PATCHed yet (by-id read marking is also sent to the server).
         const localReadIds = new Set(localNotifs.filter(n => n.read).map(n => n.id));
+        try {
+          const raw = localStorage.getItem('ew_read_notif_ids');
+          const arr = raw ? JSON.parse(raw) : [];
+          if (Array.isArray(arr)) arr.forEach(id => localReadIds.add(String(id)));
+        } catch { /* ignore */ }
         const merged = serverNotifs.map(n => ({ ...n, read: n.read || localReadIds.has(n.id) }));
         setNotifications(merged);
         saveNotifications(merged);
@@ -673,6 +678,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const refreshNotifications = async () => { await refreshNotificationsRef.current(); };
 
+  const persistReadIds = (ids: string[]) => {
+    try {
+      const existing = JSON.parse(localStorage.getItem('ew_read_notif_ids') || '[]');
+      const merged = Array.from(new Set([...(Array.isArray(existing) ? existing : []), ...ids])).slice(-200);
+      localStorage.setItem('ew_read_notif_ids', JSON.stringify(merged));
+    } catch { /* ignore */ }
+  };
+
   const persistReadState = async (ids: string[] | 'all') => {
     try {
       if (!user?.id || !isSupabaseConfigured()) return;
@@ -688,6 +701,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const markNotificationRead = (id: string) => {
+    persistReadIds([id]);
     setNotifications(prev => {
       const updated = prev.map(n => n.id === id ? { ...n, read: true } : n);
       saveNotifications(updated);
@@ -698,6 +712,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const markAllNotificationsRead = () => {
     setNotifications(prev => {
+      persistReadIds(prev.map(n => n.id));
       const updated = prev.map(n => ({ ...n, read: true }));
       saveNotifications(updated);
       return updated;

@@ -159,6 +159,48 @@ export function mapRawToMovie(raw: RawCatalogMovie): Movie {
   };
 }
 
+const ADULT_TEXT_PATTERN = /\b(?:adult|porn(?:ography)?|erotic(?:a)?|nsfw|r18|nc-?17|hardcore|softcore|xxx|hentai|jav|nude|nudity|onlyfans|pornhub|xvideos|brazzers)\b|(?:^|\s)\+?18\s*\+|\+\s*18(?:\s|$)/i;
+
+export function isAdultMovieRecord(raw: {
+  category_id?: unknown;
+  category_name?: unknown;
+  category?: unknown;
+  genre?: unknown;
+  title?: unknown;
+  name?: unknown;
+  description?: unknown;
+  is_adult?: unknown;
+  adult?: unknown;
+  poster_url?: unknown;
+  image?: unknown;
+  stream_url?: unknown;
+  streamurl?: unknown;
+  playingurl?: unknown;
+}): boolean {
+  if (raw.is_adult === true || raw.adult === true) return true;
+  const fields = [
+    raw.category_name,
+    raw.category,
+    raw.title,
+    raw.name,
+    raw.description,
+    raw.poster_url,
+    raw.image,
+    raw.stream_url,
+    raw.streamurl,
+    raw.playingurl,
+  ];
+  for (const f of fields) {
+    if (typeof f === 'string' && ADULT_TEXT_PATTERN.test(f)) return true;
+  }
+  if (Array.isArray(raw.genre)) {
+    if (raw.genre.some(g => typeof g === 'string' && ADULT_TEXT_PATTERN.test(g))) return true;
+  } else if (typeof raw.genre === 'string' && ADULT_TEXT_PATTERN.test(raw.genre)) {
+    return true;
+  }
+  return false;
+}
+
 export const GENRES_LIST = [
   'All',
   'Action',
@@ -171,10 +213,13 @@ export const GENRES_LIST = [
   'Crime',
   'Adventure',
   'Fantasy',
+  'Mystery',
   'Animation',
   'Documentary',
   'Family',
   'Biography',
+  'War',
+  'History',
 ];
 
 export const VJ_LIST = [
@@ -192,12 +237,18 @@ export const VJ_LIST = [
 ];
 
 export const FAVOURITE_GENRES = [
+  'Action',
+  'Drama',
   'Romance',
   'Sci Fi',
-  'Action',
   'Horror',
-  'Drama',
   'Comedy',
   'Thriller',
   'Crime',
+  'Adventure',
+  'Fantasy',
+  'Animation',
+  'Mystery',
+  'Family',
+  'Documentary',
 ];

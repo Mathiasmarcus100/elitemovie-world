@@ -530,19 +530,31 @@ async function runApproveComments(supabase: SupabaseClient): Promise<TaskResult>
 }
 
 async function runCheckApi(): Promise<TaskResult> {
-  let baseUrl = (process.env.MOVIE_API_BASE_URL || 'https://movie-api.shacks.tech').replace(/\/+$/, '');
-  if (/(?:^|\/)adult(?:[/ ?#]|$)/i.test(baseUrl)) baseUrl = 'https://movie-api.shacks.tech';
+  let baseUrl = (process.env.MOVIE_API_BASE_URL || 'https://movapi.ugbigbrands.com').replace(/\/+$/, '');
+  if (/(?:^|\/)adult(?:[/ ?#]|$)/i.test(baseUrl)) baseUrl = 'https://movapi.ugbigbrands.com';
+
+  const apiKey = process.env.MOVIE_API_KEY;
+  const apiUsername = process.env.MOVIE_API_USERNAME;
+  const headers: Record<string, string> = {
+    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36',
+    'Accept': 'application/json',
+  };
+  if (apiKey) {
+    headers['Authorization'] = `Bearer ${apiKey}`;
+    headers['x-api-key'] = apiKey;
+  }
+  if (apiUsername) headers['X-Username'] = apiUsername;
 
   let apiStatus = 'unknown';
   let healthy = false;
 
   try {
-    const probe = await fetch(`${baseUrl}/`, {
-      headers: { 'User-Agent': 'EliteMovie-HealthProbe/1.0' },
+    const probe = await fetch(`${baseUrl}/search?q=&limit=1`, {
+      headers,
       signal: AbortSignal.timeout(5000),
     });
     apiStatus = `HTTP ${probe.status}`;
-    healthy = probe.status < 500;
+    healthy = probe.ok;
   } catch (err: unknown) {
     apiStatus = `Error: ${err instanceof Error ? err.message : 'timeout'}`;
     healthy = false;
@@ -558,19 +570,24 @@ async function runCheckApi(): Promise<TaskResult> {
 
 async function runSyncMovies(supabase: SupabaseClient | null, force = false): Promise<TaskResult> {
   const startedAt = new Date().toISOString();
-  let baseUrl = (process.env.MOVIE_API_BASE_URL || 'https://movie-api.shacks.tech').replace(/\/+$/, '');
-  if (isAdultUpstreamUrl(baseUrl)) baseUrl = 'https://movie-api.shacks.tech';
+  let baseUrl = (process.env.MOVIE_API_BASE_URL || 'https://movapi.ugbigbrands.com').replace(/\/+$/, '');
+  if (isAdultUpstreamUrl(baseUrl)) baseUrl = 'https://movapi.ugbigbrands.com';
 
   const apiKey = process.env.MOVIE_API_KEY;
+  const apiUsername = process.env.MOVIE_API_USERNAME;
   const headers: Record<string, string> = {
     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
     'Accept': 'application/json',
     'Referer': `${baseUrl}/`,
   };
-  if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
+  if (apiKey) {
+    headers['Authorization'] = `Bearer ${apiKey}`;
+    headers['x-api-key'] = apiKey;
+  }
+  if (apiUsername) headers['X-Username'] = apiUsername;
 // Adult-content guard: never fetch, persist, or serve upstream /adult items.
-const ADULT_CATEGORY_PATTERN = /\b(?:adult|porn(?:ography)?|erotic(?:a)?|nsfw|r18)\b|18\s*\+/i;
-const ADULT_TITLE_PATTERN = /\b(?:adult|porn(?:ography)?|erotic(?:a)?|nsfw|r18|hardcore)\b|18\s*\+/i;
+const ADULT_CATEGORY_PATTERN = /\b(?:adult|porn(?:ography)?|erotic(?:a)?|nsfw|r18|nc-?17|xxx|hentai|jav|onlyfans|pornhub|xvideos|brazzers)\b|(?:^|\s)\+?18\s*\+|\+\s*18(?:\s|$)/i;
+const ADULT_TITLE_PATTERN = /\b(?:adult|porn(?:ography)?|erotic(?:a)?|nsfw|r18|nc-?17|hardcore|softcore|xxx|hentai|jav|nude|nudity|onlyfans|pornhub|xvideos|brazzers)\b|(?:^|\s)\+?18\s*\+|\+\s*18(?:\s|$)/i;
 
 type AdultCandidate = {
   category_id?: unknown;

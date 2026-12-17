@@ -6,14 +6,20 @@ const MAX_DOWNLOAD_BYTES = 2 * 1024 * 1024 * 1024; // 2 GiB hard cap
 const FETCH_TIMEOUT_MS = 30000;
 
 // Hosts whose files may be proxied for download. Extend via DOWNLOAD_ALLOWED_HOSTS (comma-separated).
-const DEFAULT_ALLOWED_HOSTS = ['movie-api.shacks.tech'];
+const DEFAULT_ALLOWED_HOSTS = ['movapi.ugbigbrands.com', 'movie-api.shacks.tech'];
 
 function allowedHosts(): string[] {
   const extra = (process.env.DOWNLOAD_ALLOWED_HOSTS || '')
     .split(',')
     .map(h => h.trim().toLowerCase())
     .filter(Boolean);
-  return [...DEFAULT_ALLOWED_HOSTS, ...extra];
+  const configuredHost: string[] = [];
+  if (process.env.MOVIE_API_BASE_URL) {
+    try {
+      configuredHost.push(new URL(process.env.MOVIE_API_BASE_URL).hostname.toLowerCase());
+    } catch { /* ignore invalid env URL */ }
+  }
+  return Array.from(new Set([...DEFAULT_ALLOWED_HOSTS, ...configuredHost, ...extra]));
 }
 
 function isAllowedHost(hostname: string): boolean {
@@ -30,7 +36,12 @@ function isAllowedHost(hostname: string): boolean {
 const TICKET_TTL_MS = 10 * 60 * 1000;
 
 function ticketSecret(): string {
-  return process.env.DOWNLOAD_TICKET_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.CRON_SECRET || 'elitemovie-download-ticket-secret';
+  const secret = process.env.DOWNLOAD_TICKET_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.CRON_SECRET;
+  if (secret) return secret;
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('Download ticket secret is not configured');
+  }
+  return 'elitemovie-download-ticket-secret-dev';
 }
 
 function signTicket(payloadB64: string): string {
@@ -62,8 +73,8 @@ function verifyTicket(ticket: string): { uid: string; url: string; filename: str
  * Authenticated, allowlisted proxy — prevents open-proxy/SSRF abuse of Vercel bandwidth.
  */
 // Adult-content guard: never fetch, persist, or serve upstream /adult items.
-const ADULT_CATEGORY_PATTERN = /\b(?:adult|porn(?:ography)?|erotic(?:a)?|nsfw|r18)\b|18\s*\+/i;
-const ADULT_TITLE_PATTERN = /\b(?:adult|porn(?:ography)?|erotic(?:a)?|nsfw|r18|hardcore)\b|18\s*\+/i;
+const ADULT_CATEGORY_PATTERN = /\b(?:adult|porn(?:ography)?|erotic(?:a)?|nsfw|r18|nc-?17|xxx|hentai|jav|onlyfans|pornhub|xvideos|brazzers)\b|(?:^|\s)\+?18\s*\+|\+\s*18(?:\s|$)/i;
+const ADULT_TITLE_PATTERN = /\b(?:adult|porn(?:ography)?|erotic(?:a)?|nsfw|r18|nc-?17|hardcore|softcore|xxx|hentai|jav|nude|nudity|onlyfans|pornhub|xvideos|brazzers)\b|(?:^|\s)\+?18\s*\+|\+\s*18(?:\s|$)/i;
 
 type AdultCandidate = {
   category_id?: unknown;

@@ -1,5 +1,5 @@
 import { Movie, ApiResponse } from './movie-api-types';
-import { mapRawToMovie, RawCatalogMovie } from './movie-api-mappers';
+import { mapRawToMovie, RawCatalogMovie, isAdultMovieRecord } from './movie-api-mappers';
 import catalogJson from './movies_catalog.json';
 
 /**
@@ -42,7 +42,10 @@ class MovieApiClient {
 
   constructor() {
     if (Array.isArray(catalogJson)) {
-      this.masterCatalog = (catalogJson as RawCatalogMovie[]).map(mapRawToMovie);
+      this.masterCatalog = (catalogJson as RawCatalogMovie[])
+        .filter(raw => !isAdultMovieRecord(raw))
+        .map(mapRawToMovie)
+        .filter(m => !isAdultMovieRecord(m));
       this.catalogIds = new Set(this.masterCatalog.map(m => m.external_movie_id));
     }
   }
@@ -53,6 +56,7 @@ class MovieApiClient {
   private addMovies(newMovies: Movie[]): number {
     let added = 0;
     for (const m of newMovies) {
+      if (isAdultMovieRecord(m)) continue;
       if (!this.catalogIds.has(m.external_movie_id)) {
         this.masterCatalog.push(m);
         this.catalogIds.add(m.external_movie_id);
@@ -75,7 +79,7 @@ class MovieApiClient {
    */
   // Local persistence: repeat visits render instantly from localStorage;
   // the server cache (source=cache) refreshes in as few requests as possible.
-  private static LS_KEY = 'ew_catalog_v2';
+  private static LS_KEY = 'ew_catalog_v3';
   private static LS_MAX = 4000; // keep under typical 5MB quota with descriptions trimmed
 
   private persistLocal() {
@@ -361,7 +365,10 @@ class MovieApiClient {
    * numeric stream URL, refresh it by title via the live search proxy.
    */
   private async refreshLegacyStream(movie: Movie): Promise<Movie> {
-    const legacy = !movie.stream_url || /\/stream\/\d+(?:[/?#]|$)/.test(movie.stream_url);
+    const legacy =
+      !movie.stream_url ||
+      /\/stream\/\d+(?:[/?#]|$)/.test(movie.stream_url) ||
+      /movie-api\.shacks\.tech/i.test(movie.stream_url);
     if (!legacy) return movie;
     try {
       const res = await fetch(`/api/movies?q=${encodeURIComponent(movie.title)}`, {
@@ -376,7 +383,11 @@ class MovieApiClient {
         rawList[0];
       if (!raw) return movie;
       const mapped = mapRawToMovie(raw);
-      if (!mapped.stream_url || /\/stream\/\d+(?:[/?#]|$)/.test(mapped.stream_url)) return movie;
+      if (
+        !mapped.stream_url ||
+        /\/stream\/\d+(?:[/?#]|$)/.test(mapped.stream_url) ||
+        /movie-api\.shacks\.tech/i.test(mapped.stream_url)
+      ) return movie;
       // Keep the existing route id/external id for link stability; refresh media fields.
       return {
         ...movie,

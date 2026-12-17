@@ -54,8 +54,13 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   const [rotated, setRotated] = useState(false);
   const [isBuffering, setIsBuffering] = useState(false);
   const [bufferedPct, setBufferedPct] = useState(0);
+  const [downloadNotice, setDownloadNotice] = useState<string | null>(null);
   const stallTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const appliedInitialProgress = useRef(false);
+  const initialProgressRef = useRef(initialProgressSeconds);
+  initialProgressRef.current = initialProgressSeconds;
+  const playbackRateRef = useRef(playbackRate);
+  playbackRateRef.current = playbackRate;
 
   const isAuthorizedStream = !!streamUrl;
 
@@ -95,9 +100,13 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
 
     const handleLoadedMetadata = () => {
       if (Number.isFinite(video.duration)) setDuration(video.duration);
-      if (initialProgressSeconds > 0 && !appliedInitialProgress.current) {
+      video.playbackRate = playbackRateRef.current;
+      const resumeAt = initialProgressRef.current;
+      if (resumeAt > 0 && !appliedInitialProgress.current) {
         appliedInitialProgress.current = true;
-        video.currentTime = initialProgressSeconds;
+        if (!Number.isFinite(video.duration) || resumeAt < video.duration - 2) {
+          video.currentTime = resumeAt;
+        }
       }
     };
     const handleDurationChange = () => {
@@ -168,7 +177,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       document.removeEventListener('webkitfullscreenchange', handleFullscreenChange);
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [streamUrl, initialProgressSeconds]);
+  }, [streamUrl]);
 
   const togglePlay = () => {
     const video = videoRef.current;
@@ -279,10 +288,14 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
 
   const handleDownload = async () => {
     if (!streamUrl) return;
+    setDownloadNotice(null);
     try {
       await startMovieDownload(streamUrl, title);
-    } catch {
-      setHasError(true);
+      setDownloadNotice('Download started — check your downloads.');
+      setTimeout(() => setDownloadNotice(null), 4000);
+    } catch (err) {
+      setDownloadNotice(err instanceof Error ? err.message : 'Download failed. Please try again.');
+      setTimeout(() => setDownloadNotice(null), 5000);
     }
   };
 
@@ -395,6 +408,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
               setHasError(false);
               setErrorDetail(null);
               setIsBuffering(true);
+              appliedInitialProgress.current = false;
               if (videoRef.current) {
                 videoRef.current.load();
                 videoRef.current.play().catch(() => setIsBuffering(false));
@@ -404,6 +418,12 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
           >
             Retry Playback
           </button>
+        </div>
+      )}
+
+      {downloadNotice && (
+        <div className="absolute top-12 right-3 z-30 max-w-xs rounded-lg bg-black/90 border border-white/15 px-3 py-2 text-[11px] text-white shadow-lg">
+          {downloadNotice}
         </div>
       )}
 
@@ -475,7 +495,12 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
 
             {/* Rewind 10s */}
             <button
-              onClick={() => { if (videoRef.current) videoRef.current.currentTime -= 10; resetHideTimer(); }}
+              onClick={() => {
+                if (videoRef.current) {
+                  videoRef.current.currentTime = Math.max(0, videoRef.current.currentTime - 10);
+                }
+                resetHideTimer();
+              }}
               className="p-1.5 text-neutral-300 hover:text-white transition-colors"
               title="Rewind 10s"
             >
@@ -484,7 +509,13 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
 
             {/* Forward 10s */}
             <button
-              onClick={() => { if (videoRef.current) videoRef.current.currentTime += 10; resetHideTimer(); }}
+              onClick={() => {
+                if (videoRef.current) {
+                  const maxT = Number.isFinite(videoRef.current.duration) ? videoRef.current.duration : Infinity;
+                  videoRef.current.currentTime = Math.min(maxT, videoRef.current.currentTime + 10);
+                }
+                resetHideTimer();
+              }}
               className="p-1.5 text-neutral-300 hover:text-white transition-colors"
               title="Forward 10s"
             >

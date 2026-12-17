@@ -106,20 +106,25 @@ async function runSyncMovies(supabase: SupabaseClient | null, force = false): Pr
   }
 
   const startedAt = new Date().toISOString();
-  let baseUrl = (process.env.MOVIE_API_BASE_URL || 'https://movie-api.shacks.tech').replace(/\/+$/, '');
-  if (isAdultUpstreamUrl(baseUrl)) baseUrl = 'https://movie-api.shacks.tech';
+  let baseUrl = (process.env.MOVIE_API_BASE_URL || 'https://movapi.ugbigbrands.com').replace(/\/+$/, '');
+  if (/(?:^|\/)adult(?:[/ ?#]|$)/i.test(baseUrl)) baseUrl = 'https://movapi.ugbigbrands.com';
 
   const apiKey = process.env.MOVIE_API_KEY;
+  const apiUsername = process.env.MOVIE_API_USERNAME;
   const headers: Record<string, string> = {
     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
     'Accept': 'application/json',
     'Referer': `${baseUrl}/`,
   };
-  if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
+  if (apiKey) {
+    headers['Authorization'] = `Bearer ${apiKey}`;
+    headers['x-api-key'] = apiKey;
+  }
+  if (apiUsername) headers['X-Username'] = apiUsername;
 
 // Adult-content guard: never fetch, persist, or serve upstream /adult items.
-const ADULT_CATEGORY_PATTERN = /\b(?:adult|porn(?:ography)?|erotic(?:a)?|nsfw|r18)\b|18\s*\+/i;
-const ADULT_TITLE_PATTERN = /\b(?:adult|porn(?:ography)?|erotic(?:a)?|nsfw|r18|hardcore)\b|18\s*\+/i;
+const ADULT_CATEGORY_PATTERN = /\b(?:adult|porn(?:ography)?|erotic(?:a)?|nsfw|r18|nc-?17|xxx|hentai|jav|onlyfans|pornhub|xvideos|brazzers)\b|(?:^|\s)\+?18\s*\+|\+\s*18(?:\s|$)/i;
+const ADULT_TITLE_PATTERN = /\b(?:adult|porn(?:ography)?|erotic(?:a)?|nsfw|r18|nc-?17|hardcore|softcore|xxx|hentai|jav|nude|nudity|onlyfans|pornhub|xvideos|brazzers)\b|(?:^|\s)\+?18\s*\+|\+\s*18(?:\s|$)/i;
 
 type AdultCandidate = {
   category_id?: unknown;
@@ -181,10 +186,19 @@ function isAdultUpstreamUrl(input: string | URL): boolean {
 
   const collected: RawUpstreamItem[] = [];
   const upstreamStatus: Record<string, string> = {};
-  // Upstream (movie-api.shacks.tech) now serves its catalogue from /dashboard
-  // (its own frontend fetches `/dashboard` with Accept: application/json);
-  // the old /movies, /latest, /series paths return the SPA HTML page.
-  for (const path of ['/dashboard', '/movies', '/latest', '/series']) {
+  const syncPaths = [
+    '/search?q=&limit=250',
+    '/search?q=&limit=250&type=movie',
+    '/search?q=&limit=250&type=series',
+    '/dashboard',
+    '/search?q=Action&limit=250',
+    '/search?q=Drama&limit=250',
+    '/search?q=Comedy&limit=250',
+    '/search?q=Horror&limit=250',
+    '/search?q=Vj%20Junior&limit=250',
+    '/search?q=Vj%20Emmy&limit=250',
+  ];
+  for (const path of syncPaths) {
     try {
       const r = await fetch(`${baseUrl}${path}`, { headers, signal: AbortSignal.timeout(15000) });
       upstreamStatus[path] = String(r.status);
@@ -192,15 +206,19 @@ function isAdultUpstreamUrl(input: string | URL): boolean {
         const rawText = await r.text();
         let json: any;
         try { json = JSON.parse(rawText); } catch { continue; }
+        const sectionItems: RawUpstreamItem[] = Array.isArray(json?.sections)
+          ? json.sections.flatMap((sec: any) => Array.isArray(sec?.items) ? sec.items : Array.isArray(sec?.movies) ? sec.movies : [])
+          : [];
         const items: RawUpstreamItem[] = [
           ...(Array.isArray(json) ? json : []),
+          ...(json.items || []),
           ...(json.movies || []),
           ...(json.latest || []),
           ...(json.episodes || []),
           ...(json.series || []).map((s: RawUpstreamItem) => ({ ...s, is_series: true })),
+          ...sectionItems,
         ];
         collected.push(...items.filter((item) => !isAdultContent(item)));
-        if (collected.length > 0) break; // first working catalogue endpoint wins
       }
     } catch (e) {
       upstreamStatus[path] = `ERR:${(e as Error)?.message || 'fetch_failed'}`;
@@ -237,7 +255,9 @@ function isAdultUpstreamUrl(input: string | URL): boolean {
       last_synced_at: new Date().toISOString(),
     }));
 
-    await supabase.from('movies').upsert(rows, { onConflict: 'external_movie_id', ignoreDuplicates: false });
+    for (let i = 0; i < rows.length; i += 500) {
+      await supabase.from('movies').upsert(rows.slice(i, i + 500), { onConflict: 'external_movie_id', ignoreDuplicates: false });
+    }
 
     const { count: afterCount } = await supabase.from('movies').select('*', { count: 'exact', head: true });
     totalInDb = afterCount ?? rows.length;

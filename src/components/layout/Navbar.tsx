@@ -10,7 +10,7 @@ export const Navbar: React.FC = () => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [showSearchInput, setShowSearchInput] = useState(false);
-  const { user, logout, notifications, unreadCount, markAllNotificationsRead } = useAuth();
+  const { user, logout, notifications, unreadCount, markNotificationRead, markAllNotificationsRead } = useAuth();
   const { openPaymentModal } = usePaymentModal();
   const navigate = useNavigate();
   const navRef = useRef<HTMLDivElement>(null);
@@ -33,7 +33,6 @@ export const Navbar: React.FC = () => {
 
   const toggleDropdown = (label: typeof openDropdown) => {
     setOpenDropdown(openDropdown === label ? null : label);
-    if (label === 'notifications') markAllNotificationsRead();
   };
 
   const handleSearchSubmit = (e: React.FormEvent) => {
@@ -287,16 +286,34 @@ export const Navbar: React.FC = () => {
 
                 {openDropdown === 'notifications' && (
                   <div className="origin-top-right absolute right-0 mt-2 w-80 rounded-md shadow-2xl bg-[#010318] border border-gray-400/30 z-50 max-h-96 overflow-y-auto">
-                    <div className="px-3 py-2 border-b border-white/10 flex items-center justify-between">
+                    <div className="px-3 py-2 border-b border-white/10 flex items-center justify-between gap-2">
                       <span className="text-xs font-bold text-white">Notifications</span>
-                      <span className="text-[10px] text-gray-400">{notifications.length} messages</span>
+                      <div className="flex items-center gap-2">
+                        {unreadCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={markAllNotificationsRead}
+                            className="text-[10px] font-semibold text-green-400 hover:text-green-300"
+                          >
+                            Mark all read
+                          </button>
+                        )}
+                        <span className="text-[10px] text-gray-400">{notifications.length}</span>
+                      </div>
                     </div>
                     {notifications.length === 0 ? (
                       <div className="p-4 text-center text-xs text-gray-500">No notifications yet.</div>
                     ) : (
                       notifications.map(n => (
-                        <div key={n.id} className={`p-3 border-b border-white/5 ${n.read ? '' : 'bg-green-500/5'}`}>
-                          <p className="text-xs font-bold text-white">{n.title}</p>
+                        <div
+                          key={n.id}
+                          onClick={() => !n.read && markNotificationRead(n.id)}
+                          className={`p-3 border-b border-white/5 cursor-pointer hover:bg-white/5 transition-colors ${n.read ? '' : 'bg-green-500/10'}`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="text-xs font-bold text-white">{n.title}</p>
+                            {!n.read && <span className="w-2 h-2 rounded-full bg-green-400 shrink-0" />}
+                          </div>
                           <p className="text-[11px] text-gray-400 mt-0.5">{n.message}</p>
                           <p className="text-[10px] text-gray-600 mt-1">{new Date(n.created_at).toLocaleString()}</p>
                         </div>

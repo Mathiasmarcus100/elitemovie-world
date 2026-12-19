@@ -34,23 +34,7 @@
   "crons": [
     {
       "path": "/api/cron?task=sync-movies",
-      "schedule": "0 */12 * * *"
-    },
-    {
-      "path": "/api/cron?task=check-api",
-      "schedule": "*/15 * * * *"
-    },
-    {
-      "path": "/api/cron?task=expire-subscriptions",
-      "schedule": "0 0 * * *"
-    },
-    {
-      "path": "/api/cron?task=approve-payments",
-      "schedule": "*/5 * * * *"
-    },
-    {
-      "path": "/api/cron?task=approve-comments",
-      "schedule": "0 2 * * *"
+      "schedule": "0 3 * * *"
     }
   ],
   "rewrites": [

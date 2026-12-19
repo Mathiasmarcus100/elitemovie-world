@@ -218,6 +218,11 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     if (!video) return;
     video.muted = !video.muted;
     setIsMuted(video.muted);
+    // Sync volume state: when unmuted, keep the volume; when muted, volume is 0
+    if (!video.muted && video.volume === 0) {
+      video.volume = 1;
+      setVolume(1);
+    }
   };
 
   const handleVolumeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -272,7 +277,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
             await containerRef.current.requestFullscreen();
           }
           await so.lock('landscape');
-          setRotated(false);
+          setRotated(true);
           resetHideTimer();
           return;
         } else if (!nextRotated && so.unlock) {
@@ -546,7 +551,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
                 min={0}
                 max={1}
                 step={0.05}
-                value={isMuted ? 0 : volume}
+                value={volume}
                 onChange={handleVolumeChange}
                 className="w-14 sm:w-20 h-1 bg-white/20 rounded-full appearance-none cursor-pointer accent-green-500"
               />

@@ -10,6 +10,8 @@ import {
   Crown,
   ShieldCheck,
   Search,
+  Trophy,
+  Radio,
 } from 'lucide-react';
 import { useAuth } from '../../lib/auth';
 import { usePaymentModal } from '../payment/PaymentModal';
@@ -28,6 +30,8 @@ export const HorizontalNavBar: React.FC = () => {
       ? [
           { to: '/movies', label: 'Movies', icon: Film, active: isMovies },
           { to: '/movies?type=series', label: 'Series', icon: Tv, active: isSeries },
+          { to: '/tv-channels', label: 'TV Channels', icon: Radio, active: pathname === '/tv-channels' },
+          { to: '/football', label: 'Football', icon: Trophy, active: pathname === '/football' },
           { to: '/search', label: 'Search', icon: Search, active: pathname === '/search' },
           { to: '/my-list', label: 'Watchlist', icon: Bookmark, active: pathname === '/my-list' },
           { to: '/history', label: 'Watch History', icon: History, active: pathname === '/history' },

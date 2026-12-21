@@ -126,6 +126,20 @@ export const Navbar: React.FC = () => {
               </Link>
             </li>
 
+            {/* TV Channels */}
+            <li className="py-2 px-1">
+              <Link to="/tv-channels" className="inline-block px-3 py-2 rounded-md hover:text-green-500 text-nowrap transition-colors">
+                TV Channels
+              </Link>
+            </li>
+
+            {/* Football */}
+            <li className="py-2 px-1">
+              <Link to="/football" className="inline-block px-3 py-2 rounded-md hover:text-green-500 text-nowrap transition-colors">
+                Football
+              </Link>
+            </li>
+
             {/* Genre Dropdown */}
             <li className="py-2 px-1 relative">
               <button

@@ -26,6 +26,8 @@ import { Login } from './pages/Login';
 import { Register } from './pages/Register';
 import { ResetPassword } from './pages/ResetPassword';
 import { Admin } from './pages/Admin';
+import { TvChannels } from './pages/TvChannels';
+import { Football } from './pages/Football';
 import { AdminMovieGate } from './components/auth/AdminMovieGate';
 import { PwaInstallBanner } from './components/pwa/PwaInstallBanner';
 import { PaymentModalProvider } from './components/payment/PaymentModal';
@@ -49,6 +51,8 @@ export function App() {
               <Route path="/search" element={<AdminMovieGate><Search /></AdminMovieGate>} />
               <Route path="/my-list" element={<AdminMovieGate><MyList /></AdminMovieGate>} />
               <Route path="/history" element={<AdminMovieGate><WatchHistory /></AdminMovieGate>} />
+              <Route path="/tv-channels" element={<AdminMovieGate><TvChannels /></AdminMovieGate>} />
+              <Route path="/football" element={<AdminMovieGate><Football /></AdminMovieGate>} />
               <Route path="/subscription" element={<Subscription />} />
               <Route path="/profile" element={<Profile />} />
               <Route path="/login" element={<Login />} />

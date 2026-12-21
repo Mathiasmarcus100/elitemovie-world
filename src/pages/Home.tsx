@@ -43,30 +43,28 @@ export const Home: React.FC = () => {
 
   useEffect(() => {
     let cancelled = false;
-    async function load() {
-      setLoading(true);
-      try {
-        // Pull any newly synced titles from the server proxy (additive merge,
-        // never deletes the bundled catalog). Falls back silently offline.
-        try { await movieApi.fetchFromApi(); } catch { /* keep bundled catalog */ }
-        if (cancelled) return;
-        const latestMovies = movieApi.getLatest(24);
-        setLatest(latestMovies);
-        setMostLiked(movieApi.getMostLiked(20));
-        // Catalog size is admin-only. Keep the count for admins; never
-        // fetch/store/show it for regular visitors.
-        setTotalMovies(isAdmin ? (movieApi.dbTotal || movieApi.totalCount) : 0);
-
-        const genreData: Record<string, Movie[]> = {};
-        for (const genre of FAVOURITE_GENRES) {
-          genreData[genre] = movieApi.getByGenre(genre, 20);
-        }
-        setGenreMovies(genreData);
-      } finally {
-        if (!cancelled) setLoading(false);
+    const applyCatalog = () => {
+      if (cancelled) return;
+      setLatest(movieApi.getLatest(24));
+      setMostLiked(movieApi.getMostLiked(20));
+      setTotalMovies(isAdmin ? (movieApi.dbTotal || movieApi.totalCount) : 0);
+      const genreData: Record<string, Movie[]> = {};
+      for (const genre of FAVOURITE_GENRES) {
+        genreData[genre] = movieApi.getByGenre(genre, 20);
       }
-    }
-    load();
+      setGenreMovies(genreData);
+    };
+
+    // Instant first paint from bundled/local catalog — never block on slow network
+    applyCatalog();
+    setLoading(false);
+
+    // Background refresh for newly synced titles
+    movieApi
+      .fetchFromApi()
+      .then(() => applyCatalog())
+      .catch(() => { /* keep bundled catalog */ });
+
     return () => { cancelled = true; };
   }, [isAdmin]);
 

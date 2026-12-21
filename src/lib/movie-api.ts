@@ -163,14 +163,12 @@ class MovieApiClient {
 
     this.persistLocal();
 
-    // Background full-catalogue fill: pull every remaining cache page so
-    // this device eventually holds the WHOLE catalogue, not just page 1.
-    // Additive only — nothing here can shrink the catalogue.
+    // Background cache fill (capped at 3 pages to keep mobile/slow connections fast)
     (async () => {
-      const PAGE = 1000; // server caps each response at 1000 rows — larger pages would skip ranges
-      for (let page = 2; page <= 30; page++) {
+      const PAGE = 1000;
+      for (let page = 2; page <= 4; page++) {
         try {
-          const r = await fetch(`/api/movies?source=cache&limit=${PAGE}&page=${page}`, { signal: AbortSignal.timeout(20000) });
+          const r = await fetch(`/api/movies?source=cache&limit=${PAGE}&page=${page}`, { signal: AbortSignal.timeout(8000) });
           if (!r.ok) break;
           const j = await r.json();
           if (typeof j.total === 'number' && j.total > 0) this.dbTotal = j.total;
@@ -180,7 +178,7 @@ class MovieApiClient {
           if (j.data.length < PAGE && n === 0) break;
           if (this.dbTotal > 0 && this.masterCatalog.length >= this.dbTotal) break;
         } catch { break; }
-        await new Promise(r2 => setTimeout(r2, 120));
+        await new Promise(r2 => setTimeout(r2, 150));
       }
       this.persistLocal();
     })();

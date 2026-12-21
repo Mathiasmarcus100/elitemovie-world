@@ -10,6 +10,7 @@ function ScrollToTop() {
 }
 import { AuthProvider } from './lib/auth';
 import { Navbar } from './components/layout/Navbar';
+import { BackBar } from './components/layout/BackBar';
 import { HorizontalNavBar } from './components/layout/HorizontalNavBar';
 import { Footer } from './components/layout/Footer';
 import { NotificationPopup } from './components/NotificationPopup';
@@ -42,7 +43,8 @@ export function App() {
           <Navbar />
           <NotificationPopup />
           <PwaInstallBanner />
-          <main className="flex-1 pb-20">
+          <main className="flex-1 pb-24">
+            <BackBar />
             <Routes>
               <Route path="/" element={<AdminMovieGate><Home /></AdminMovieGate>} />
               <Route path="/movies" element={<AdminMovieGate><Movies /></AdminMovieGate>} />

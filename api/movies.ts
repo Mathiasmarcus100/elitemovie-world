@@ -164,6 +164,63 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     headers['X-Username'] = apiUsername;
   }
 
+  // Live TV Channels (?source=channels) — kept inside api/movies.ts to stay within Vercel Hobby 12-function limit
+  if (source === 'channels') {
+    try {
+      const upstream = await fetch(`${baseUrl}/api/channels`, {
+        headers,
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!upstream.ok) {
+        return res.status(upstream.status).json({
+          success: false,
+          message: `Upstream channels API returned ${upstream.status}`,
+          data: [],
+        });
+      }
+      const raw = await upstream.json();
+      const list = Array.isArray(raw) ? raw : Array.isArray(raw?.data) ? raw.data : Array.isArray(raw?.channels) ? raw.channels : [];
+      const enabledChannels = list.filter((ch: Record<string, unknown>) => ch && ch.enabled !== false);
+      res.setHeader('Cache-Control', 'public, s-maxage=30, stale-while-revalidate=60');
+      return res.status(200).json({ success: true, total: enabledChannels.length, data: enabledChannels });
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'Failed to load TV channels';
+      return res.status(502).json({ success: false, message, data: [] });
+    }
+  }
+
+  // Live Football & Fixtures (?source=football)
+  if (source === 'football') {
+    try {
+      const upstream = await fetch(`${baseUrl}/api/football`, {
+        headers,
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!upstream.ok) {
+        return res.status(upstream.status).json({
+          success: false,
+          message: `Upstream football API returned ${upstream.status}`,
+          matches: [],
+        });
+      }
+      const data = await upstream.json();
+      const matches = Array.isArray(data?.matches) ? data.matches : [];
+      res.setHeader('Cache-Control', 'public, s-maxage=15, stale-while-revalidate=30');
+      return res.status(200).json({
+        success: true,
+        updatedAt: data?.updatedAt || new Date().toISOString(),
+        total: typeof data?.total === 'number' ? data.total : matches.length,
+        liveCount: typeof data?.liveCount === 'number' ? data.liveCount : matches.filter((m: Record<string, unknown>) => m.isLive).length,
+        streamableLiveCount: typeof data?.streamableLiveCount === 'number' ? data.streamableLiveCount : 0,
+        upcomingCount: typeof data?.upcomingCount === 'number' ? data.upcomingCount : 0,
+        matches,
+      });
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'Failed to load football matches';
+      return res.status(502).json({ success: false, message, matches: [] });
+    }
+  }
+
   // Upstream real endpoint is /search (JSON). /movies returns the SPA HTML shell.
   // ?type=movie|series narrows server-side; limit is capped at 250 upstream.
   // offset/page are ignored upstream, so we only forward q/type/limit.

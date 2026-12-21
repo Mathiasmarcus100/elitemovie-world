@@ -92,7 +92,7 @@ class MovieApiClient {
    */
   // Local persistence: repeat visits render instantly from localStorage;
   // the server cache (source=cache) refreshes in as few requests as possible.
-  private static LS_KEY = 'ew_catalog_v4';
+  private static LS_KEY = 'ew_catalog_v5';
   private static LS_MAX = 4000; // keep under typical 5MB quota with descriptions trimmed
 
   private persistLocal() {

@@ -40,6 +40,7 @@ export interface UserProfile {
   role: 'user' | 'admin';
   created_at?: string;
   last_sign_in_at?: string | null;
+  last_checked_in_at?: string | null;
   email_confirmed_at?: string | null;
   free_access?: boolean;
   free_access_granted_at?: string;

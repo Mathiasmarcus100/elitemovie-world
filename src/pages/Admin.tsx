@@ -582,6 +582,7 @@ export const Admin: React.FC = () => {
                       <th className="py-2 pr-3">Email</th>
                       <th className="py-2 pr-3">Phone</th>
                       <th className="py-2 pr-3">Role</th>
+                      <th className="py-2 pr-3">Last Checked In</th>
                       <th className="py-2 pr-3">Last Sign-In</th>
                       <th className="py-2 pr-3">Plan / Access</th>
                       <th className="py-2 text-right">Actions</th>
@@ -599,6 +600,19 @@ export const Admin: React.FC = () => {
                           <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${u.role === 'admin' ? 'bg-purple-500/20 text-purple-300' : 'bg-gray-800 text-gray-300'}`}>
                             {u.role}
                           </span>
+                        </td>
+                        <td className="py-2.5 pr-3 text-gray-300 whitespace-nowrap">
+                          {(() => {
+                            const ts = u.last_checked_in_at || u.last_sign_in_at;
+                            if (!ts) return 'Never';
+                            const diffMin = Math.max(0, Math.floor((Date.now() - new Date(ts).getTime()) / 60000));
+                            const rel = diffMin < 1 ? 'Just now' : diffMin < 60 ? `${diffMin}m ago` : diffMin < 1440 ? `${Math.floor(diffMin / 60)}h ago` : `${Math.floor(diffMin / 1440)}d ago`;
+                            return (
+                              <span title={new Date(ts).toLocaleString()}>
+                                {new Date(ts).toLocaleString()} <span className="text-[10px] text-green-400">({rel})</span>
+                              </span>
+                            );
+                          })()}
                         </td>
                         <td className="py-2.5 pr-3 text-gray-400 whitespace-nowrap">
                           {u.last_sign_in_at ? new Date(u.last_sign_in_at).toLocaleString() : 'Never'}

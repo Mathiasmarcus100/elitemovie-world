@@ -191,10 +191,17 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           (a, b) => new Date(String(b.expires_at)).getTime() - new Date(String(a.expires_at)).getTime()
         )[0];
         const role = p.role === 'admin' || adminUserIds.has(uid) ? 'admin' : 'user';
+        const updatedAtMs = p.updated_at ? Date.parse(String(p.updated_at)) : 0;
+        const signInMs = au?.last_sign_in_at ? Date.parse(String(au.last_sign_in_at)) : 0;
+        const lastCheckedInMs = Math.max(
+          Number.isFinite(updatedAtMs) ? updatedAtMs : 0,
+          Number.isFinite(signInMs) ? signInMs : 0
+        );
         return {
           ...p,
           role,
           last_sign_in_at: au?.last_sign_in_at || null,
+          last_checked_in_at: lastCheckedInMs > 0 ? new Date(lastCheckedInMs).toISOString() : null,
           email_confirmed_at: au?.email_confirmed_at || null,
           created_at: (p.created_at as string) || au?.created_at || null,
           active_plan: displaySub ? String(displaySub.plan) : 'free',

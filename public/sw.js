@@ -7,7 +7,7 @@
 // older bundle ("PC refused to load, phone fine") keep serving stale JS/API
 // cache-first; bumping the version makes activate delete every ew-v2 cache
 // and the new worker precache the current shell.
-const CACHE_VERSION = 'ew-v3';
+const CACHE_VERSION = 'ew-v4';
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 const OFFLINE_URL = '/offline.html';
@@ -94,7 +94,7 @@ self.addEventListener('fetch', (event) => {
         const cache = await caches.open(STATIC_CACHE);
         for (let attempt = 0; attempt < 2; attempt++) {
           try {
-            const fresh = await fetch(request);
+            const fresh = await fetch(request, { cache: 'no-store' });
             if (fresh.ok) {
               // Keep the cached shell fresh for offline fallback (SPA shell is
               // the same for every route).

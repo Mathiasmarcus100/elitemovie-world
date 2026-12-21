@@ -14,6 +14,7 @@ import {
   Download,
 } from 'lucide-react';
 import { startMovieDownload } from '../../lib/download';
+import { supabase, isSupabaseConfigured } from '../../lib/supabase';
 
 interface VideoPlayerProps {
   streamUrl?: string;
@@ -57,6 +58,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   const [downloadNotice, setDownloadNotice] = useState<string | null>(null);
   const [activeSrc, setActiveSrc] = useState<string | undefined>(streamUrl);
   const triedFallbackRef = useRef(false);
+  const triedProxyRef = useRef(false);
   const stallTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const appliedInitialProgress = useRef(false);
   const initialProgressRef = useRef(initialProgressSeconds);
@@ -91,6 +93,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   useEffect(() => {
     setActiveSrc(streamUrl);
     triedFallbackRef.current = false;
+    triedProxyRef.current = false;
   }, [streamUrl]);
 
   useEffect(() => {
@@ -366,13 +369,34 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         onClick={togglePlay}
         onPlay={() => { setIsPlaying(true); setHasError(false); }}
         onPause={() => setIsPlaying(false)}
-        onError={() => {
-          // If /stream/<id> fails (e.g. upstream returned HTML/502), try /download/<id> once before failing
+        onError={async () => {
+          // 1. If /stream/<id> fails (e.g. upstream returned HTML/502), try /download/<id> once
           if (activeSrc && /\/stream\//i.test(activeSrc) && !triedFallbackRef.current) {
             triedFallbackRef.current = true;
             setActiveSrc(activeSrc.replace(/\/stream\//i, '/download/'));
             setIsBuffering(true);
             return;
+          }
+          // 2. If direct upstream fails (e.g. ISP blocks upstream host without VPN),
+          //    route via /api/download proxy using a signed ticket.
+          if (streamUrl && /^https?:\/\//i.test(streamUrl) && !triedProxyRef.current && isSupabaseConfigured()) {
+            triedProxyRef.current = true;
+            try {
+              const { data: sess } = await supabase.auth.getSession();
+              const token = sess?.session?.access_token;
+              if (token) {
+                const headRes = await fetch(
+                  `/api/download?url=${encodeURIComponent(streamUrl)}&filename=${encodeURIComponent(`${title}.mp4`)}`,
+                  { method: 'HEAD', headers: { Authorization: `Bearer ${token}` } }
+                );
+                const ticket = headRes.headers.get('X-Download-Ticket');
+                if (headRes.ok && ticket) {
+                  setActiveSrc(`/api/download?ticket=${encodeURIComponent(ticket)}`);
+                  setIsBuffering(true);
+                  return;
+                }
+              }
+            } catch { /* fall through to error state */ }
           }
           const mediaErr = videoRef.current?.error;
           const codeMsg =

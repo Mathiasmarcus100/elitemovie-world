@@ -27,12 +27,20 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         return res.status(403).json({ success: false, message: 'Email mismatch.' });
       }
 
-      const { data: existing } = await supabase
-        .from('profiles')
-        .select('id, role, free_access')
-        .eq('id', String(userId))
-        .maybeSingle();
+      const [{ data: existing }, { data: adminRow }] = await Promise.all([
+        supabase
+          .from('profiles')
+          .select('id, role, free_access')
+          .eq('id', String(userId))
+          .maybeSingle(),
+        supabase
+          .from('admin_users')
+          .select('user_id')
+          .eq('user_id', String(userId))
+          .maybeSingle(),
+      ]);
 
+      const resolvedRole = existing?.role === 'admin' || !!adminRow ? 'admin' : 'user';
       const safeUsername =
         String(username || authRes.user.user_metadata?.username || email.split('@')[0]).trim();
 
@@ -46,7 +54,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             email: String(email).trim().toLowerCase(),
             phone: phone ? String(phone).trim() : null,
             country_code: country_code ? String(country_code).trim() : '+256',
-            role: existing?.role || 'user',
+            role: resolvedRole,
             free_access: existing?.free_access ?? false,
             updated_at: new Date().toISOString(),
           },
@@ -90,44 +98,72 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         return res.status(403).json({ success: false, message: 'Admin privileges required.' });
       }
 
-      const [authListRes, profilesRes, subsRes, paymentsRes] = await Promise.all([
-        supabase.auth.admin.listUsers({ perPage: 1000 }),
-        supabase.from('profiles').select('*').order('created_at', { ascending: false }).limit(500),
-        supabase.from('subscriptions').select('*').order('created_at', { ascending: false }).limit(500),
+      const [authListRes, profilesRes, adminRowsRes, subsRes, paymentsRes] = await Promise.all([
+        supabase.auth.admin.listUsers({ page: 1, perPage: 1000 }),
+        supabase.from('profiles').select('*').order('created_at', { ascending: false }).limit(1000),
+        supabase.from('admin_users').select('user_id'),
+        supabase.from('subscriptions').select('*').order('created_at', { ascending: false }).limit(1000),
         supabase.from('payments').select('*').order('created_at', { ascending: false }).limit(200),
       ]);
 
+      if (authListRes.error && profilesRes.error) {
+        return res.status(500).json({
+          success: false,
+          message: authListRes.error.message || profilesRes.error.message,
+        });
+      }
+
+      const adminUserIds = new Set((adminRowsRes.data || []).map((a: { user_id: string }) => String(a.user_id)));
       const profiles = profilesRes.data || [];
       const profileById = new Map(profiles.map((p: Record<string, unknown>) => [String(p.id), p]));
 
       const authUsers = authListRes.data?.users || [];
+      const authUserById = new Map(authUsers.map((au) => [au.id, au]));
       const missingProfiles: Record<string, unknown>[] = [];
       for (const au of authUsers) {
         if (!profileById.has(au.id)) {
           const meta = (au.user_metadata || {}) as Record<string, unknown>;
           const fallbackUsername =
             String(meta.username || (au.email ? au.email.split('@')[0] : `user_${au.id.slice(0, 6)}`));
-          missingProfiles.push({
+          const candidate: Record<string, unknown> = {
             id: au.id,
             username: fallbackUsername,
             full_name: String(meta.full_name || fallbackUsername),
             email: au.email || null,
             phone: meta.phone ? String(meta.phone) : null,
             country_code: meta.country_code ? String(meta.country_code) : '+256',
-            role: 'user',
+            role: adminUserIds.has(au.id) ? 'admin' : 'user',
             free_access: false,
-          });
+          };
+          missingProfiles.push(candidate);
+          // Always ensure the auth user is present in profileById even if DB upsert hits a unique username conflict
+          profileById.set(au.id, candidate);
         }
       }
 
       if (missingProfiles.length > 0) {
-        const { data: inserted } = await supabase
+        const { data: inserted, error: batchErr } = await supabase
           .from('profiles')
           .upsert(missingProfiles, { onConflict: 'id' })
           .select('*');
-        if (inserted) {
+        if (!batchErr && inserted) {
           for (const p of inserted) {
             profileById.set(String(p.id), p);
+          }
+        } else if (batchErr) {
+          // Retry individually with disambiguated username so one duplicate username doesn't block everyone
+          for (const mp of missingProfiles) {
+            const { data: singleRow } = await supabase
+              .from('profiles')
+              .upsert(
+                { ...mp, username: `${String(mp.username)}_${String(mp.id).slice(0, 4)}` },
+                { onConflict: 'id' }
+              )
+              .select('*')
+              .maybeSingle();
+            if (singleRow) {
+              profileById.set(String(singleRow.id), singleRow);
+            }
           }
         }
       }
@@ -144,7 +180,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       }
 
       const users = Array.from(profileById.values()).map((p: Record<string, unknown>) => {
-        const subs = activeSubsByUser.get(String(p.id)) || [];
+        const uid = String(p.id);
+        const au = authUserById.get(uid);
+        const subs = activeSubsByUser.get(uid) || [];
         // Display plan: prefer the latest-expiring PAID plan; otherwise any
         // active plan. Free-grant detection below scans ALL active subs, so
         // an admin-granted free sub is never hidden behind a paid one.
@@ -152,8 +190,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         const displaySub = (paidSubs.length ? paidSubs : subs).sort(
           (a, b) => new Date(String(b.expires_at)).getTime() - new Date(String(a.expires_at)).getTime()
         )[0];
+        const role = p.role === 'admin' || adminUserIds.has(uid) ? 'admin' : 'user';
         return {
           ...p,
+          role,
+          last_sign_in_at: au?.last_sign_in_at || null,
+          email_confirmed_at: au?.email_confirmed_at || null,
+          created_at: (p.created_at as string) || au?.created_at || null,
           active_plan: displaySub ? String(displaySub.plan) : 'free',
           active_amount: displaySub ? Number(displaySub.amount ?? -1) : null,
           active_granted_by_admin: subs.some((x) => !!x.granted_by_admin),

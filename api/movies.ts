@@ -268,7 +268,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (supabaseUrl && supabaseKey) {
     const supabase = createClient(supabaseUrl, supabaseKey);
     const cacheLimit = Number.isFinite(askedLimit) && askedLimit > 0 ? Math.min(1000, askedLimit) : 1000;
-    let query = supabase.from('movies').select('*').order('created_at', { ascending: false }).limit(cacheLimit);
+    let query = supabase.from('movies').select('*').order('last_synced_at', { ascending: false }).limit(cacheLimit);
 
     if (searchTerm) {
       query = query.ilike('title', `%${searchTerm}%`);
@@ -284,7 +284,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
 
     const { data } = await query;
-    const safeData = (data || []).filter((row: any) => !isAdultContent(row));
+    const safeData = (data || [])
+      .filter((row: any) => !isAdultContent(row))
+      .map((row: any) => normalizeCachedRow(row, baseUrl, apiKey));
     if (safeData.length > 0) {
       return res.status(200).json({
         success: true,

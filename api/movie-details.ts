@@ -98,7 +98,21 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         const json = await upstreamRes.json();
         const item = json.movie || json.data || (Array.isArray(json.movies) ? json.movies.find((m: Record<string, unknown>) => String(m.id) === id) : null) || (json.id ? json : null);
         if (item && !isAdultContent(item)) {
-          return res.status(200).json({ success: true, source: 'live_api', data: item });
+          const rawUrl = String(item.playingurl || item.streamurl || item.stream_url || '');
+          let normalized = item;
+          if (rawUrl && /shacks\.tech/i.test(rawUrl)) {
+            const shaMatch = rawUrl.match(/\/stream\/(sha-[^/?#]+)/i);
+            normalized = {
+              ...item,
+              stream_url: shaMatch ? `${baseUrl}/stream/${shaMatch[1]}${apiKey ? `?apikey=${apiKey}` : ''}` : '',
+            };
+          } else if (rawUrl && !rawUrl.startsWith('http')) {
+            normalized = {
+              ...item,
+              stream_url: `${baseUrl}${rawUrl.startsWith('/') ? rawUrl : `/${rawUrl}`}`,
+            };
+          }
+          return res.status(200).json({ success: true, source: 'live_api', data: normalized });
         }
       }
     } catch {

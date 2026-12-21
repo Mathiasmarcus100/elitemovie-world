@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { MovieRow } from '../components/movie/MovieRow';
+import { LiveTvAndFootballSection } from '../components/home/LiveTvAndFootballSection';
 import { movieApi } from '../lib/movie-api';
 import { Movie } from '../lib/movie-api-types';
 import { FAVOURITE_GENRES } from '../lib/movie-api-mappers';
@@ -165,6 +166,9 @@ export const Home: React.FC = () => {
           viewAllLink="/movies?vj=VJ+Junior"
         />
       </div>
+
+      {/* Live TV Channels & Football Cover Pages at the bottom */}
+      <LiveTvAndFootballSection />
     </div>
   );
 };

@@ -69,6 +69,7 @@ export const Admin: React.FC = () => {
 
   // Users & Payments
   const [usersList, setUsersList] = useState<UserProfile[]>([]);
+  const [userSearch, setUserSearch] = useState('');
   const [paymentsList, setPaymentsList] = useState<PaymentRecord[]>([]);
   const [loadingUsers, setLoadingUsers] = useState(false);
   const [usersError, setUsersError] = useState('');
@@ -131,16 +132,18 @@ export const Admin: React.FC = () => {
           try {
             const res = await fetch('/api/users', {
               headers: { Authorization: `Bearer ${token}` },
+              cache: 'no-store',
             });
-            if (res.ok) {
-              const payload = await res.json();
-              if (payload.success && Array.isArray(payload.users)) {
-                setUsersList(payload.users as UserProfile[]);
-                if (Array.isArray(payload.payments)) {
-                  setPaymentsList(payload.payments as PaymentRecord[]);
-                }
-                return;
+            const payload = await res.json().catch(() => ({}));
+            if (res.ok && payload.success && Array.isArray(payload.users)) {
+              setUsersList(payload.users as UserProfile[]);
+              if (Array.isArray(payload.payments)) {
+                setPaymentsList(payload.payments as PaymentRecord[]);
               }
+              return;
+            }
+            if (payload?.message) {
+              setUsersError(String(payload.message));
             }
           } catch {
             /* fall back to direct Supabase query */
@@ -520,26 +523,46 @@ export const Admin: React.FC = () => {
       )}
 
       {/* Users Tab */}
-      {activeTab === 'users' && (
+      {activeTab === 'users' && (() => {
+        const q = userSearch.trim().toLowerCase();
+        const filteredUsers = q
+          ? usersList.filter(u =>
+              (u.username || '').toLowerCase().includes(q) ||
+              (u.full_name || '').toLowerCase().includes(q) ||
+              (u.email || '').toLowerCase().includes(q) ||
+              (u.phone || '').toLowerCase().includes(q) ||
+              (u.role || '').toLowerCase().includes(q)
+            )
+          : usersList;
+        return (
         <div className="space-y-6">
           <div className="bg-[#060817] p-6 rounded border border-gray-800 space-y-4">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h3 className="font-bold text-white flex items-center gap-2">
                   <Users className="w-4 h-4 text-blue-400" />
-                  Registered Users ({usersList.length})
+                  Registered &amp; Signed-In Users ({filteredUsers.length}{q ? ` of ${usersList.length}` : ''})
                 </h3>
                 <p className="text-xs text-gray-400 mt-0.5">
-                  Select any user to grant free access, send a message, or promote to Admin.
+                  View signed-in users, check subscription status, send notifications, or promote to Admin.
                 </p>
               </div>
-              <button
-                onClick={loadUsers}
-                disabled={loadingUsers}
-                className="px-3 py-1.5 bg-white/10 hover:bg-white/20 text-white text-xs font-semibold rounded transition-colors"
-              >
-                {loadingUsers ? 'Loading...' : 'Refresh'}
-              </button>
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={userSearch}
+                  onChange={e => setUserSearch(e.target.value)}
+                  placeholder="Search user, email, role..."
+                  className="bg-[#010318] text-white text-xs px-3 py-1.5 rounded border border-gray-700 focus:outline-none focus:border-green-500"
+                />
+                <button
+                  onClick={loadUsers}
+                  disabled={loadingUsers}
+                  className="px-3 py-1.5 bg-white/10 hover:bg-white/20 text-white text-xs font-semibold rounded transition-colors shrink-0"
+                >
+                  {loadingUsers ? 'Loading...' : 'Refresh'}
+                </button>
+              </div>
             </div>
 
             {usersError && (
@@ -548,7 +571,7 @@ export const Admin: React.FC = () => {
               </div>
             )}
 
-            {usersList.length === 0 ? (
+            {filteredUsers.length === 0 ? (
               <p className="text-xs text-gray-500 py-4">No users found yet. Registered users will appear here.</p>
             ) : (
               <div className="overflow-x-auto">
@@ -559,12 +582,13 @@ export const Admin: React.FC = () => {
                       <th className="py-2 pr-3">Email</th>
                       <th className="py-2 pr-3">Phone</th>
                       <th className="py-2 pr-3">Role</th>
+                      <th className="py-2 pr-3">Last Sign-In</th>
                       <th className="py-2 pr-3">Plan / Access</th>
                       <th className="py-2 text-right">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-800/60">
-                    {usersList.map(u => (
+                    {filteredUsers.map(u => (
                       <tr key={u.id} className="hover:bg-white/5">
                         <td className="py-2.5 pr-3 font-semibold text-white">{u.username}</td>
                         <td className="py-2.5 pr-3 text-gray-300">{u.email || '—'}</td>
@@ -575,6 +599,9 @@ export const Admin: React.FC = () => {
                           <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${u.role === 'admin' ? 'bg-purple-500/20 text-purple-300' : 'bg-gray-800 text-gray-300'}`}>
                             {u.role}
                           </span>
+                        </td>
+                        <td className="py-2.5 pr-3 text-gray-400 whitespace-nowrap">
+                          {u.last_sign_in_at ? new Date(u.last_sign_in_at).toLocaleString() : 'Never'}
                         </td>
                         <td className="py-2.5 pr-3">
                           {u.role === 'admin' ? (
@@ -676,7 +703,8 @@ export const Admin: React.FC = () => {
             </div>
           )}
         </div>
-      )}
+        );
+      })()}
 
       {/* Subscriptions Tab */}
       {activeTab === 'subscriptions' && (

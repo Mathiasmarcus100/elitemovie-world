@@ -105,6 +105,13 @@ export const Navbar: React.FC = () => {
           <ul className="flex items-center text-xs font-bold nav-list">
             {user && (
               <>
+            {/* Home */}
+            <li className="py-2 px-1">
+              <Link to="/" className="inline-block px-3 py-2 rounded-md hover:text-green-500 text-nowrap transition-colors">
+                Home
+              </Link>
+            </li>
+
             {/* Latest Movies */}
             <li className="py-2 px-1">
               <Link to="/movies" className="inline-block px-3 py-2 rounded-md hover:text-green-500 text-nowrap transition-colors">
@@ -183,6 +190,20 @@ export const Navbar: React.FC = () => {
             <li className="py-2 px-1">
               <Link to="/my-list" className="inline-block px-3 py-2 rounded-md hover:text-green-500 text-nowrap transition-colors">
                 Watchlist
+              </Link>
+            </li>
+
+            {/* Watch History */}
+            <li className="py-2 px-1">
+              <Link to="/history" className="inline-block px-3 py-2 rounded-md hover:text-green-500 text-nowrap transition-colors">
+                Watch History
+              </Link>
+            </li>
+
+            {/* Account Settings */}
+            <li className="py-2 px-1">
+              <Link to="/profile" className="inline-block px-3 py-2 rounded-md hover:text-green-500 text-nowrap transition-colors">
+                Account Settings
               </Link>
             </li>
 

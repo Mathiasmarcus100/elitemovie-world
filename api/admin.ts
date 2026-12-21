@@ -195,6 +195,10 @@ function isAdultUpstreamUrl(input: string | URL): boolean {
     '/search?q=Drama&limit=250',
     '/search?q=Comedy&limit=250',
     '/search?q=Horror&limit=250',
+    '/search?q=War&limit=250',
+    '/search?q=History&limit=250',
+    '/search?q=Thriller&limit=250',
+    '/search?q=Romance&limit=250',
     '/search?q=Vj%20Junior&limit=250',
     '/search?q=Vj%20Emmy&limit=250',
   ];
@@ -234,29 +238,47 @@ function isAdultUpstreamUrl(input: string | URL): boolean {
 
   let added = 0;
   let totalInDb = uniqueMap.size;
+  let upsertErrorMsg = '';
 
   if (supabase && uniqueMap.size > 0) {
     const { count: beforeCount } = await supabase.from('movies').select('*', { count: 'exact', head: true });
-    const rows = Array.from(uniqueMap.entries()).map(([extId, raw]) => ({
-      external_movie_id: extId,
-      title: raw.title || 'Untitled',
-      description: raw.description || `Translated by ${raw.vj || 'EliteWatch VJ'}`,
-      poster_url: raw.image || '',
-      backdrop_url: raw.backdrop || raw.image || '',
-      release_year: inferYear(raw),
-      genre: (raw.category_id && CATEGORY_GENRE_MAP[String(raw.category_id)]) || (raw.category_name ? [raw.category_name] : ['Action']),
-      vj_name: raw.vj || 'VJ Junior',
-      stream_url: (() => {
-        const u = raw.playingurl || raw.streamurl || raw.downloadurl || null;
-        if (!u) return null;
-        return u.startsWith('http') ? u : `${baseUrl}${u.startsWith('/') ? u : `/${u}`}`;
-      })(),
-      type: raw.is_series ? 'series' : 'movie',
-      last_synced_at: new Date().toISOString(),
-    }));
+    const rows = Array.from(uniqueMap.entries()).map(([extId, raw]) => {
+      const baseGenres = (raw.category_id && CATEGORY_GENRE_MAP[String(raw.category_id)]) || (raw.category_name ? [raw.category_name] : ['Action']);
+      const genres = [...baseGenres];
+      const hay = `${raw.category_name || ''} ${raw.title || ''} ${raw.description || ''}`;
+      if (/\b(war|battle|army|soldier|military|sniper|combat|wwii|ww2|platoon|marine|troops|warfare)\b/i.test(hay) && !genres.includes('War')) {
+        genres.push('War');
+      }
+      if (/\b(history|historical|ancient|empire|kingdom|dynasty|century|medieval|pharaoh|gladiator|viking|spartan|ottoman|colonial|independence)\b/i.test(hay) && !genres.includes('History')) {
+        genres.push('History');
+      }
+      const rawUrl = raw.playingurl || raw.streamurl || raw.downloadurl || '';
+      const streamUrl = !rawUrl
+        ? null
+        : rawUrl.startsWith('http')
+          ? rawUrl
+          : `${baseUrl}${rawUrl.startsWith('/') ? rawUrl : `/${rawUrl}`}`;
+      return {
+        external_movie_id: extId,
+        title: raw.title || 'Untitled',
+        description: raw.description || `Translated by ${raw.vj || 'EliteWatch VJ'}`,
+        poster_url: raw.image || '',
+        backdrop_url: raw.backdrop || raw.image || '',
+        genre: genres,
+        vj_name: raw.vj || 'VJ Junior',
+        stream_url: streamUrl,
+        type: raw.is_series ? 'series' : 'movie',
+        last_synced_at: new Date().toISOString(),
+      };
+    });
 
     for (let i = 0; i < rows.length; i += 500) {
-      await supabase.from('movies').upsert(rows.slice(i, i + 500), { onConflict: 'external_movie_id', ignoreDuplicates: false });
+      const { error: uErr } = await supabase
+        .from('movies')
+        .upsert(rows.slice(i, i + 500), { onConflict: 'external_movie_id', ignoreDuplicates: false });
+      if (uErr && !upsertErrorMsg) {
+        upsertErrorMsg = uErr.message;
+      }
     }
 
     const { count: afterCount } = await supabase.from('movies').select('*', { count: 'exact', head: true });
@@ -265,7 +287,7 @@ function isAdultUpstreamUrl(input: string | URL): boolean {
 
     await supabase.from('api_sync_logs').insert({
       task_name: 'sync-movies',
-      status: 'success',
+      status: upsertErrorMsg ? 'error' : 'success',
       records_processed: rows.length,
       started_at: startedAt,
       completed_at: new Date().toISOString(),
@@ -273,12 +295,13 @@ function isAdultUpstreamUrl(input: string | URL): boolean {
   }
 
   return {
-    success: true,
+    success: !upsertErrorMsg,
     task: 'sync-movies',
     records_processed: uniqueMap.size,
     added,
     total: totalInDb,
     upstream_status: upstreamStatus,
+    ...(upsertErrorMsg ? { message: upsertErrorMsg } : {}),
   };
 }
 

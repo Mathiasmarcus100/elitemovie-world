@@ -51,6 +51,44 @@ export function isStandalone(): boolean {
   }
 }
 
+export async function requestNotificationPermissionAndSync(): Promise<NotificationPermission | 'unsupported'> {
+  if (typeof window === 'undefined' || !('Notification' in window)) return 'unsupported';
+  let perm = Notification.permission;
+  if (perm === 'default') {
+    perm = await Notification.requestPermission();
+  }
+  if (perm === 'granted' && 'serviceWorker' in navigator) {
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      const periodic = (reg as ServiceWorkerRegistration & {
+        periodicSync?: { register: (tag: string, opts: { minInterval: number }) => Promise<void> };
+      }).periodicSync;
+      if (periodic) {
+        await periodic.register('ew-notifications-sync', { minInterval: 15 * 60 * 1000 });
+      }
+    } catch { /* periodicSync optional */ }
+  }
+  return perm;
+}
+
+export async function showSystemNotification(title: string, body: string, url = '/history'): Promise<void> {
+  if (typeof window === 'undefined' || !('Notification' in window)) return;
+  if (Notification.permission !== 'granted') return;
+  try {
+    if ('serviceWorker' in navigator) {
+      const reg = await navigator.serviceWorker.ready;
+      await reg.showNotification(title, {
+        body,
+        icon: '/icons/icon-192.png',
+        badge: '/icons/icon-192.png',
+        data: { url },
+      });
+      return;
+    }
+    new Notification(title, { body, icon: '/icons/icon-192.png' });
+  } catch { /* ignore */ }
+}
+
 function isVideoPlaying(): boolean {
   try {
     return Array.from(document.querySelectorAll('video')).some((v) => !v.paused && !v.ended);

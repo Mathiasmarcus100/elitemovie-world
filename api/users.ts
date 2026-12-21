@@ -13,8 +13,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   // POST /api/users -> Sync / backfill a newly registered or logged-in user's profile
   if (req.method === 'POST') {
     const { userId, username, full_name, email, phone, country_code } = req.body || {};
-    if (!userId || !email) {
-      return res.status(400).json({ success: false, message: 'userId and email are required.' });
+    if (!userId) {
+      return res.status(400).json({ success: false, message: 'userId is required.' });
     }
 
     try {
@@ -23,7 +23,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         return res.status(404).json({ success: false, message: 'Auth user not found.' });
       }
 
-      if (authRes.user.email && authRes.user.email.toLowerCase() !== String(email).trim().toLowerCase()) {
+      const resolvedEmail = String(email || authRes.user.email || '').trim().toLowerCase();
+      if (email && authRes.user.email && authRes.user.email.toLowerCase() !== resolvedEmail) {
         return res.status(403).json({ success: false, message: 'Email mismatch.' });
       }
 
@@ -42,26 +43,37 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
       const resolvedRole = existing?.role === 'admin' || !!adminRow ? 'admin' : 'user';
       const safeUsername =
-        String(username || authRes.user.user_metadata?.username || email.split('@')[0]).trim();
+        String(username || authRes.user.user_metadata?.username || (resolvedEmail ? resolvedEmail.split('@')[0] : `user_${String(userId).slice(0, 6)}`)).trim();
 
-      const { data: profile, error: upsertErr } = await supabase
+      const payload: Record<string, unknown> = {
+        id: String(userId),
+        username: safeUsername,
+        full_name: String(full_name || authRes.user.user_metadata?.full_name || safeUsername).trim(),
+        email: resolvedEmail || null,
+        phone: phone ? String(phone).trim() : null,
+        country_code: country_code ? String(country_code).trim() : '+256',
+        role: resolvedRole,
+        free_access: existing?.free_access ?? false,
+        updated_at: new Date().toISOString(),
+      };
+
+      let { data: profile, error: upsertErr } = await supabase
         .from('profiles')
-        .upsert(
-          {
-            id: String(userId),
-            username: safeUsername,
-            full_name: String(full_name || authRes.user.user_metadata?.full_name || safeUsername).trim(),
-            email: String(email).trim().toLowerCase(),
-            phone: phone ? String(phone).trim() : null,
-            country_code: country_code ? String(country_code).trim() : '+256',
-            role: resolvedRole,
-            free_access: existing?.free_access ?? false,
-            updated_at: new Date().toISOString(),
-          },
-          { onConflict: 'id' }
-        )
+        .upsert(payload, { onConflict: 'id' })
         .select('*')
         .single();
+
+      // Fallback if profiles table lacks updated_at column
+      if (upsertErr && /updated_at/i.test(upsertErr.message)) {
+        delete payload.updated_at;
+        const retry = await supabase
+          .from('profiles')
+          .upsert(payload, { onConflict: 'id' })
+          .select('*')
+          .single();
+        profile = retry.data;
+        upsertErr = retry.error;
+      }
 
       if (upsertErr) {
         return res.status(500).json({ success: false, message: upsertErr.message });
@@ -193,9 +205,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         const role = p.role === 'admin' || adminUserIds.has(uid) ? 'admin' : 'user';
         const updatedAtMs = p.updated_at ? Date.parse(String(p.updated_at)) : 0;
         const signInMs = au?.last_sign_in_at ? Date.parse(String(au.last_sign_in_at)) : 0;
+        const createdAtMs = (p.created_at || au?.created_at) ? Date.parse(String(p.created_at || au?.created_at)) : 0;
         const lastCheckedInMs = Math.max(
           Number.isFinite(updatedAtMs) ? updatedAtMs : 0,
-          Number.isFinite(signInMs) ? signInMs : 0
+          Number.isFinite(signInMs) ? signInMs : 0,
+          Number.isFinite(createdAtMs) ? createdAtMs : 0
         );
         return {
           ...p,

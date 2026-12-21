@@ -337,7 +337,7 @@ class MovieApiClient {
           const j = await r.json();
           const rows: RawCatalogMovie[] = Array.isArray(j.data) ? j.data : [];
           const total = typeof j.total === 'number' ? j.total : rows.length;
-          if (rows.length > 0 || page === 1) {
+          if (rows.length > 0) {
             const mapped = rows.map(mapRawToMovie);
             this.addMovies(mapped);
             return {
@@ -349,6 +349,27 @@ class MovieApiClient {
               source: 'cached_db' as const,
               message: `Loaded page ${page} (${mapped.length} of ${total})`,
             };
+          }
+          // If page 1 returned 0 for a genre/vj filter (e.g. War/History), try live search by genre before local fallback
+          if (page === 1 && params?.genre && params.genre !== 'All') {
+            const liveGenreRes = await fetch(`/api/movies?q=${encodeURIComponent(params.genre)}&limit=120`, { signal: AbortSignal.timeout(8000) });
+            if (liveGenreRes.ok) {
+              const lj = await liveGenreRes.json();
+              const liveRows: RawCatalogMovie[] = Array.isArray(lj.data) ? lj.data : [];
+              if (liveRows.length > 0) {
+                const mappedLive = liveRows.map(mapRawToMovie);
+                this.addMovies(mappedLive);
+                return {
+                  success: true,
+                  data: mappedLive,
+                  total: mappedLive.length,
+                  page: 1,
+                  page_size: limit,
+                  source: 'live_api' as const,
+                  message: `Loaded ${mappedLive.length} ${params.genre} titles`,
+                };
+              }
+            }
           }
         }
       } catch { /* fall through to local filtering */ }

@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Bell, X, CheckCheck } from 'lucide-react';
 import { useAuth } from '../lib/auth';
+import { requestNotificationPermissionAndSync } from '../lib/pwa';
 
 export const NotificationPopup: React.FC = () => {
   const { notifications, markNotificationRead, markAllNotificationsRead } = useAuth();
@@ -67,13 +68,22 @@ export const NotificationPopup: React.FC = () => {
           </div>
         </div>
 
-        <div className="flex items-center gap-2 px-5 pb-5">
+        <div className="flex flex-wrap items-center gap-2 px-5 pb-5">
           <button
             onClick={handleDismiss}
             className="flex-1 py-2.5 px-4 bg-green-500 hover:bg-green-600 text-white font-bold text-xs rounded-lg transition-colors"
           >
             Got it
           </button>
+          {typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'default' && (
+            <button
+              type="button"
+              onClick={() => { void requestNotificationPermissionAndSync(); }}
+              className="py-2.5 px-3 bg-blue-600 hover:bg-blue-500 text-white font-semibold text-xs rounded-lg transition-colors"
+            >
+              Allow Alerts
+            </button>
+          )}
           {unread.length > 1 && (
             <button
               onClick={handleDismissAll}

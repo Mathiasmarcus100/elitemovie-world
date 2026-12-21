@@ -33,7 +33,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     .maybeSingle();
 
   const enabled = data?.setting_value === true;
-  // Short cache so a toggle propagates within seconds; never hard-cache ON.
-  res.setHeader('Cache-Control', 'public, s-maxage=10, stale-while-revalidate=30');
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   return res.status(200).json({ success: true, freePlanEnabled: enabled });
 }

@@ -7,7 +7,7 @@
 // older bundle ("PC refused to load, phone fine") keep serving stale JS/API
 // cache-first; bumping the version makes activate delete every ew-v2 cache
 // and the new worker precache the current shell.
-const CACHE_VERSION = 'ew-v4';
+const CACHE_VERSION = 'ew-v5';
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 const OFFLINE_URL = '/offline.html';
@@ -44,6 +44,73 @@ self.addEventListener('activate', (event) => {
 // Page tells us "update available — reload now" (user tapped Update).
 self.addEventListener('message', (event) => {
   if (event.data && event.data.type === 'SKIP_WAITING') self.skipWaiting();
+});
+
+// Web Push notifications (pops up even when the site/app is closed)
+self.addEventListener('push', (event) => {
+  let payload = { title: 'EliteWatch UG', message: 'New update available!', url: '/history' };
+  try {
+    if (event.data) {
+      const parsed = event.data.json();
+      payload = { ...payload, ...parsed };
+    }
+  } catch {
+    if (event.data) payload.message = event.data.text();
+  }
+  event.waitUntil(
+    self.registration.showNotification(payload.title, {
+      body: payload.message,
+      icon: '/icons/icon-192.png',
+      badge: '/icons/icon-192.png',
+      data: { url: payload.url || '/history' },
+    })
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const targetUrl = (event.notification.data && event.notification.data.url) || '/history';
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
+      for (const client of clients) {
+        if ('focus' in client) {
+          client.focus();
+          if ('navigate' in client) return client.navigate(targetUrl);
+          return;
+        }
+      }
+      if (self.clients.openWindow) return self.clients.openWindow(targetUrl);
+    })
+  );
+});
+
+// Background periodic sync to show new admin notifications even when app is closed
+self.addEventListener('periodicsync', (event) => {
+  if (event.tag !== 'ew-notifications-sync') return;
+  event.waitUntil(
+    (async () => {
+      try {
+        const res = await fetch('/api/notifications', { cache: 'no-store' });
+        if (!res.ok) return;
+        const json = await res.json();
+        const list = Array.isArray(json?.notifications) ? json.notifications : [];
+        if (list.length === 0) return;
+        const latest = list[0];
+        const metaCache = await caches.open(`${CACHE_VERSION}-notif-meta`);
+        const prev = await metaCache.match('/__last_notif_id');
+        const prevId = prev ? await prev.text() : '';
+        if (latest.id && String(latest.id) !== prevId) {
+          await metaCache.put('/__last_notif_id', new Response(String(latest.id)));
+          await self.registration.showNotification(latest.title || 'EliteWatch UG', {
+            body: latest.message || 'New announcement',
+            icon: '/icons/icon-192.png',
+            badge: '/icons/icon-192.png',
+            data: { url: '/history' },
+          });
+        }
+      } catch { /* ignore */ }
+    })()
+  );
 });
 
 function isVideoOrRange(request) {

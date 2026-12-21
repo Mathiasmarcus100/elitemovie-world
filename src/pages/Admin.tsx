@@ -44,7 +44,7 @@ async function adminApi<T = any>(body: Record<string, unknown>): Promise<T> {
 }
 
 export const Admin: React.FC = () => {
-  const { user, isAdmin, addNotification } = useAuth();
+  const { user, isAdmin, addNotification, refreshFreePlanSetting } = useAuth();
   const [activeTab, setActiveTab] = useState<'overview' | 'notifications' | 'users' | 'subscriptions' | 'movies' | 'settings'>('overview');
 
   // Overview
@@ -226,6 +226,7 @@ export const Admin: React.FC = () => {
       const saved = res.enabled === true;
       setFreePlanEnabled(saved);
       localStorage.setItem('ew_free_plan_enabled', saved ? 'true' : 'false');
+      await refreshFreePlanSetting();
       setPriceSaveMsg(saved ? '✓ Global Free Plan is ON — everyone can watch free.' : '✓ Global Free Plan is OFF — free access removed from everyone (paid/admin only).');
     } catch (err) {
       setFreePlanEnabled(!next);

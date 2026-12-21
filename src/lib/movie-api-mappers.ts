@@ -134,7 +134,14 @@ export function mapRawToMovie(raw: RawCatalogMovie): Movie {
 
   // Cached DB rows carry genre[]/release_year/rating/duration_minutes directly.
   const dbGenres = Array.isArray(raw.genre) ? raw.genre : (typeof raw.genre === 'string' ? raw.genre.split(/[,/]/).map(s => s.trim()).filter(Boolean) : []);
-  const finalGenres = dbGenres.length > 0 ? dbGenres : genres;
+  const finalGenres = dbGenres.length > 0 ? [...dbGenres] : [...genres];
+  const genreHaystack = `${raw.category_name || ''} ${raw.title || ''} ${raw.description || ''}`;
+  if (/\b(war|battle|army|soldier|military|sniper|combat|wwii|ww2|platoon|marine|troops|warfare)\b/i.test(genreHaystack) && !finalGenres.some(g => g.toLowerCase() === 'war')) {
+    finalGenres.push('War');
+  }
+  if (/\b(history|historical|ancient|empire|kingdom|dynasty|century|medieval|pharaoh|gladiator|viking|spartan|ottoman|colonial|independence)\b/i.test(genreHaystack) && !finalGenres.some(g => g.toLowerCase() === 'history')) {
+    finalGenres.push('History');
+  }
 
   return {
     id: `ew-${extId}`,

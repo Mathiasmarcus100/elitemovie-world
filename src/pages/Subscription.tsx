@@ -175,7 +175,7 @@ export const Subscription: React.FC = () => {
           <li>Click the plan you want above to open the Mobile Money payment popup.</li>
           <li>Enter your Mobile Money number and tap <strong>Pay</strong> to receive a PIN prompt on your phone.</li>
           <li>Approve the payment using MTN Mobile Money or Airtel Money.</li>
-          <li>Your VIP plan activates automatically once confirmed (or click <strong>Verify &amp; Activate</strong>).</li>
+          <li>Your VIP plan activates automatically as soon as payment is confirmed.</li>
         </ol>
         <div className="pt-2 border-t border-gray-800">
           <p>Need help? Contact us on WhatsApp: <a href="https://wa.me/+256741793565" target="_blank" rel="noreferrer" className="text-green-400 font-bold">0741793565</a></p>

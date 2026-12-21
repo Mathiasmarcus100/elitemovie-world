@@ -81,6 +81,13 @@ async function persistMovies(movies: Array<Record<string, any>>): Promise<number
         genre = String(m.category_name).split(/[/&,]/).map((s: string) => s.trim()).filter(Boolean);
       }
       if (genre.length === 0) genre = m.is_series ? ['Drama', 'Series'] : ['Action'];
+      const genreHaystack = `${m.category_name || ''} ${m.title || ''} ${m.description || ''}`;
+      if (/\b(war|battle|army|soldier|military|sniper|combat|wwii|ww2|platoon|marine|troops|warfare)\b/i.test(genreHaystack) && !genre.includes('War')) {
+        genre.push('War');
+      }
+      if (/\b(history|historical|ancient|empire|kingdom|dynasty|century|medieval|pharaoh|gladiator|viking|spartan|ottoman|colonial|independence)\b/i.test(genreHaystack) && !genre.includes('History')) {
+        genre.push('History');
+      }
       let durMins: number | null = null;
       if (m.duration) {
         const h = parseInt(String(m.duration).match(/(\d+)\s*h/i)?.[1] || '0', 10);
@@ -179,13 +186,31 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         if (vj && typeof vj === 'string' && vj !== 'All VJs') query = query.ilike('vj_name', `%${vj.replace(/^vj\s+/i, '')}%`);
         if (type && typeof type === 'string' && type !== 'all') query = query.eq('type', type);
         const { data, count } = await query;
-        const safeData = (data || [])
+        let finalData = data || [];
+        let finalCount = count ?? finalData.length;
+        // Fallback for genres like War / History that may not be tagged in genre[] yet
+        if (finalData.length === 0 && page === 1 && genre && typeof genre === 'string' && genre !== 'All') {
+          const kwMap: Record<string, string[]> = {
+            War: ['war', 'battle', 'army', 'soldier', 'military', 'sniper'],
+            History: ['history', 'empire', 'kingdom', 'ancient', 'viking', 'gladiator'],
+          };
+          const kws = kwMap[genre] || [genre.toLowerCase()];
+          const orFilter = kws.map((k) => `title.ilike.%${k}%,description.ilike.%${k}%`).join(',');
+          const kwQuery = await supabase
+            .from('movies')
+            .select('*', { count: 'exact' })
+            .or(orFilter)
+            .order('last_synced_at', { ascending: false })
+            .range(0, cacheOnlyLimit - 1);
+          if (kwQuery.data && kwQuery.data.length > 0) {
+            finalData = kwQuery.data;
+            finalCount = kwQuery.count ?? finalData.length;
+          }
+        }
+        const safeData = finalData
           .filter((row: any) => !isAdultContent(row))
           .map((row: any) => normalizeCachedRow(row, baseUrl, apiKey));
-        // total must be the full filtered DB count (exact count from query),
-        // NOT this page's row count — otherwise the UI shows e.g. '1000' for a 27k catalogue.
-        // Adult rows filtered from this page are negligible, so count stands.
-        return res.status(200).json({ success: true, source: 'cached_db', total: count ?? safeData.length, page, page_size: cacheOnlyLimit, data: safeData });
+        return res.status(200).json({ success: true, source: 'cached_db', total: finalCount, page, page_size: cacheOnlyLimit, data: safeData });
       } catch { /* fall through */ }
     }
     return res.status(200).json({ success: true, source: 'cached_db', total: 0, page: 1, page_size: cacheOnlyLimit, data: [] });

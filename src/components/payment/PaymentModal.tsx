@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { X, Crown, Smartphone, CheckCircle, AlertCircle } from 'lucide-react';
+import { X, Crown, Smartphone, CheckCircle, AlertCircle, Loader2 } from 'lucide-react';
 import { useAuth } from '../../lib/auth';
 import { Subscription as SubscriptionType, SubscriptionPlan } from '../../lib/movie-api-types';
 import { supabase, isSupabaseConfigured } from '../../lib/supabase';
@@ -86,7 +86,6 @@ export const PaymentModalProvider: React.FC<{ children: React.ReactNode }> = ({ 
   const [sendingStk, setSendingStk] = useState(false);
   const [payMsg, setPayMsg] = useState('');
   const [marzRef, setMarzRef] = useState('');
-  const [verifying, setVerifying] = useState(false);
   const [verifyMsg, setVerifyMsg] = useState('');
 
   const [planEnabled, setPlanEnabled] = useState<Record<string, boolean>>(() => {
@@ -180,7 +179,6 @@ export const PaymentModalProvider: React.FC<{ children: React.ReactNode }> = ({ 
       }
       setVerifyMsg(`✓ Payment verified (${source})! Your ${currentPlan} plan is now active.`);
       setMarzRef('');
-      setVerifying(false);
     };
 
     const channel = isSupabaseConfigured()
@@ -292,58 +290,6 @@ export const PaymentModalProvider: React.FC<{ children: React.ReactNode }> = ({ 
       setVerifyMsg('⚠ Network error reaching payment server. Please check your connection and try again.');
     } finally {
       setSendingStk(false);
-    }
-  };
-
-  const handleVerifyPayment = async () => {
-    if (!marzRef.trim() || !user) return;
-    setVerifying(true);
-    setVerifyMsg('Verifying transaction...');
-
-    try {
-      const res = await fetch('/api/payments/verify', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          reference: marzRef.trim(),
-          userId: user.id,
-          plan: selectedPlan,
-        }),
-      });
-      const rawText = await res.text();
-      let data: { verified?: boolean; status?: string; message?: string } = {};
-      try {
-        data = rawText ? JSON.parse(rawText) : {};
-      } catch {
-        setVerifyMsg(`⚠ Verification server returned an unexpected response (HTTP ${res.status}).`);
-        setVerifying(false);
-        return;
-      }
-
-      if (res.ok && data.verified) {
-        if (isSupabaseConfigured()) {
-          const { data: sub } = await supabase
-            .from('subscriptions')
-            .select('*')
-            .eq('user_id', user.id)
-            .eq('status', 'active')
-            .order('created_at', { ascending: false })
-            .limit(1)
-            .maybeSingle();
-          if (sub) setSubscription(sub as unknown as SubscriptionType);
-        }
-        setVerifyMsg(`✓ Subscription activated! Your ${selectedPlan} plan is now active.`);
-        setMarzRef('');
-        setVerifying(false);
-        return;
-      }
-      setVerifyMsg(
-        `⏳ ${data.message || `Status: ${data.status || 'pending'}. Please approve the Mobile Money prompt and try again.`}`
-      );
-    } catch {
-      setVerifyMsg('⚠ Could not reach verification server. Please check your connection and try again.');
-    } finally {
-      setVerifying(false);
     }
   };
 
@@ -499,18 +445,17 @@ export const PaymentModalProvider: React.FC<{ children: React.ReactNode }> = ({ 
                   </div>
                 </div>
 
-                <div className="space-y-1.5 pt-2 border-t border-gray-800">
-                  <p className="text-[11px] text-gray-400">
-                    Already paid? Paste your transaction reference below:
-                  </p>
-                  <input
-                    type="text"
-                    value={marzRef}
-                    onChange={e => setMarzRef(e.target.value)}
-                    placeholder="Transaction Reference / ID"
-                    className="w-full bg-[#010318] text-white text-sm rounded p-2.5 border border-gray-700 focus:outline-none focus:border-green-500"
-                  />
-                </div>
+                {marzRef && (
+                  <div className="p-3 rounded-lg bg-green-950/40 border border-green-500/30 flex items-center gap-2.5 text-xs text-green-200">
+                    <Loader2 className="w-4 h-4 text-green-400 animate-spin shrink-0" />
+                    <div>
+                      <p className="font-bold text-green-300">Automatic Verification Active</p>
+                      <p className="text-[11px] text-gray-300">
+                        Approve the Mobile Money PIN prompt on your phone. Your VIP plan will activate automatically.
+                      </p>
+                    </div>
+                  </div>
+                )}
 
                 {verifyMsg && (
                   <div
@@ -524,19 +469,11 @@ export const PaymentModalProvider: React.FC<{ children: React.ReactNode }> = ({ 
                   </div>
                 )}
 
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={handleVerifyPayment}
-                    disabled={verifying || !marzRef.trim()}
-                    className="flex-1 py-2.5 bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs rounded transition-colors disabled:opacity-50"
-                  >
-                    {verifying ? 'Verifying...' : 'Verify & Activate'}
-                  </button>
+                <div className="flex justify-end">
                   <button
                     type="button"
                     onClick={closePaymentModal}
-                    className="px-4 py-2.5 bg-gray-800 hover:bg-gray-700 text-white font-bold text-xs rounded"
+                    className="px-4 py-2 bg-gray-800 hover:bg-gray-700 text-white font-bold text-xs rounded"
                   >
                     Close
                   </button>

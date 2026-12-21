@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, createContext, useContext, ReactNode } from 'react';
 import { UserProfile, Subscription, Notification } from './movie-api-types';
 import { supabase, isSupabaseConfigured } from './supabase';
+import { showSystemNotification } from './pwa';
 
 interface AuthContextType {
   user: UserProfile | null;
@@ -192,6 +193,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           if (Array.isArray(arr)) arr.forEach(id => localReadIds.add(String(id)));
         } catch { /* ignore */ }
         const merged = serverNotifs.map(n => ({ ...n, read: n.read || localReadIds.has(n.id) }));
+        // Trigger OS notification for newly arrived unread announcements when permitted
+        try {
+          const seenRaw = localStorage.getItem('ew_os_notified_ids');
+          const seenIds = new Set<string>(seenRaw ? JSON.parse(seenRaw) : []);
+          const freshUnread = merged.filter(n => !n.read && !seenIds.has(n.id));
+          if (freshUnread.length > 0) {
+            freshUnread.slice(0, 3).forEach(n => {
+              seenIds.add(n.id);
+              void showSystemNotification(n.title, n.message, '/history');
+            });
+            localStorage.setItem('ew_os_notified_ids', JSON.stringify(Array.from(seenIds).slice(-100)));
+          }
+        } catch { /* ignore */ }
         setNotifications(merged);
         saveNotifications(merged);
       } catch { /* keep last-known notifications on transient errors */ }
@@ -241,7 +255,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         try {
           const { data: sessionData } = await supabase.auth.getSession();
           const token = sessionData?.session?.access_token;
-          if (token && user.email) {
+          if (token) {
             const syncRes = await fetch('/api/users', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
@@ -249,7 +263,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                 userId: user.id,
                 username: user.username,
                 full_name: user.full_name,
-                email: user.email,
+                email: user.email || undefined,
                 phone: user.phone || undefined,
                 country_code: user.country_code || undefined,
               }),

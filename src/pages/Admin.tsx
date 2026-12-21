@@ -111,9 +111,20 @@ export const Admin: React.FC = () => {
       fetch('/api/free-plan', { cache: 'no-store' })
         .then(r => (r.ok ? r.json() : null))
         .then(json => {
-          if (json && typeof json.freePlanEnabled === 'boolean') {
+          if (!json) return;
+          if (typeof json.freePlanEnabled === 'boolean') {
             setFreePlanEnabled(json.freePlanEnabled);
             try { localStorage.setItem('ew_free_plan_enabled', json.freePlanEnabled ? 'true' : 'false'); } catch { /* ignore */ }
+          }
+          if (json.planPrices && typeof json.planPrices === 'object') {
+            const val = { ...DEFAULT_PLAN_PRICES, ...json.planPrices };
+            setPlanPrices(val);
+            try { localStorage.setItem('ew_plan_prices', JSON.stringify(val)); } catch { /* ignore */ }
+          }
+          if (json.planStatus && typeof json.planStatus === 'object') {
+            const val = { ...DEFAULT_PLAN_STATUS, ...json.planStatus };
+            setPlanStatus(val);
+            try { localStorage.setItem('ew_plan_status', JSON.stringify(val)); } catch { /* ignore */ }
           }
         })
         .catch(() => { /* keep optimistic/local value */ });
@@ -243,6 +254,7 @@ export const Admin: React.FC = () => {
     localStorage.setItem('ew_plan_status', JSON.stringify(updated));
     try {
       await adminApi({ action: 'set-plan-status', status: updated });
+      window.dispatchEvent(new Event('ew-plan-settings-updated'));
     } catch (err) {
       setPriceSaveMsg(`⚠ Failed to save plan toggle: ${err instanceof Error ? err.message : 'unknown error'}`);
     }
@@ -257,7 +269,11 @@ export const Admin: React.FC = () => {
     setPlanPrices(sanitized);
     localStorage.setItem('ew_plan_prices', JSON.stringify(sanitized));
     try {
-      await adminApi({ action: 'set-plan-prices', prices: sanitized });
+      await adminApi<{ saved?: Record<'daily' | 'weekly' | 'monthly', number> }>({
+        action: 'set-plan-prices',
+        prices: sanitized,
+      });
+      window.dispatchEvent(new Event('ew-plan-settings-updated'));
     } catch (err) {
       setPriceSaveMsg(`⚠ Failed to save prices: ${err instanceof Error ? err.message : 'unknown error'}`);
       return;

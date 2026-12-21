@@ -111,25 +111,26 @@ export const PaymentModalProvider: React.FC<{ children: React.ReactNode }> = ({ 
   }, [user?.phone, phoneNumber]);
 
   useEffect(() => {
-    if (!isOpen || !isSupabaseConfigured()) return;
-    supabase
-      .from('site_settings')
-      .select('setting_key, setting_value')
-      .in('setting_key', ['subscription_plans_enabled', 'subscription_plan_prices'])
-      .then(({ data }) => {
-        data?.forEach(row => {
-          if (row.setting_key === 'subscription_plans_enabled' && row.setting_value) {
-            const val = row.setting_value as Record<string, boolean>;
-            setPlanEnabled(val);
-            localStorage.setItem('ew_plan_status', JSON.stringify(val));
+    const loadPlanSettings = () => {
+      fetch('/api/free-plan', { cache: 'no-store' })
+        .then(r => (r.ok ? r.json() : null))
+        .then(json => {
+          if (!json) return;
+          if (json.planStatus && typeof json.planStatus === 'object') {
+            setPlanEnabled(json.planStatus);
+            try { localStorage.setItem('ew_plan_status', JSON.stringify(json.planStatus)); } catch { /* ignore */ }
           }
-          if (row.setting_key === 'subscription_plan_prices' && row.setting_value) {
-            const val = row.setting_value as Record<string, number>;
-            setPlanPrices(val);
-            localStorage.setItem('ew_plan_prices', JSON.stringify(val));
+          if (json.planPrices && typeof json.planPrices === 'object') {
+            setPlanPrices(json.planPrices);
+            try { localStorage.setItem('ew_plan_prices', JSON.stringify(json.planPrices)); } catch { /* ignore */ }
           }
-        });
-      });
+        })
+        .catch(() => { /* keep cached values */ });
+    };
+
+    loadPlanSettings();
+    window.addEventListener('ew-plan-settings-updated', loadPlanSettings);
+    return () => window.removeEventListener('ew-plan-settings-updated', loadPlanSettings);
   }, [isOpen]);
 
   const closePaymentModal = useCallback(() => {

@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../lib/auth';
 import { SubscriptionPlan } from '../lib/movie-api-types';
-import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import { PLAN_CONFIGS, usePaymentModal } from '../components/payment/PaymentModal';
 
 export const Subscription: React.FC = () => {
@@ -26,26 +25,26 @@ export const Subscription: React.FC = () => {
   });
 
   useEffect(() => {
-    if (isSupabaseConfigured()) {
-      supabase
-        .from('site_settings')
-        .select('setting_key, setting_value')
-        .in('setting_key', ['subscription_plans_enabled', 'subscription_plan_prices'])
-        .then(({ data }) => {
-          data?.forEach(row => {
-            if (row.setting_key === 'subscription_plans_enabled' && row.setting_value) {
-              const val = row.setting_value as Record<string, boolean>;
-              setPlanEnabled(val);
-              localStorage.setItem('ew_plan_status', JSON.stringify(val));
-            }
-            if (row.setting_key === 'subscription_plan_prices' && row.setting_value) {
-              const val = row.setting_value as Record<string, number>;
-              setPlanPrices(val);
-              localStorage.setItem('ew_plan_prices', JSON.stringify(val));
-            }
-          });
-        });
-    }
+    const loadPlanSettings = () => {
+      fetch('/api/free-plan', { cache: 'no-store' })
+        .then(r => (r.ok ? r.json() : null))
+        .then(json => {
+          if (!json) return;
+          if (json.planStatus && typeof json.planStatus === 'object') {
+            setPlanEnabled(json.planStatus);
+            try { localStorage.setItem('ew_plan_status', JSON.stringify(json.planStatus)); } catch { /* ignore */ }
+          }
+          if (json.planPrices && typeof json.planPrices === 'object') {
+            setPlanPrices(json.planPrices);
+            try { localStorage.setItem('ew_plan_prices', JSON.stringify(json.planPrices)); } catch { /* ignore */ }
+          }
+        })
+        .catch(() => { /* keep cached values */ });
+    };
+
+    loadPlanSettings();
+    window.addEventListener('ew-plan-settings-updated', loadPlanSettings);
+    return () => window.removeEventListener('ew-plan-settings-updated', loadPlanSettings);
   }, []);
 
   const isExpired = !subscription || subscription.status !== 'active' || new Date(subscription.expires_at) < new Date();

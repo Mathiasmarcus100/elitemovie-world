@@ -7,7 +7,7 @@
 // older bundle ("PC refused to load, phone fine") keep serving stale JS/API
 // cache-first; bumping the version makes activate delete every ew-v2 cache
 // and the new worker precache the current shell.
-const CACHE_VERSION = 'ew-v6';
+const CACHE_VERSION = 'ew-v7';
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 const OFFLINE_URL = '/offline.html';

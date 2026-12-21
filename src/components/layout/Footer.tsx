@@ -1,7 +1,28 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 
+const DEFAULT_PRICES = { daily: 1000, weekly: 7000, monthly: 30000 };
+
 export const Footer: React.FC = () => {
+  const [prices, setPrices] = useState(DEFAULT_PRICES);
+
+  useEffect(() => {
+    const load = () => {
+      try {
+        const cached = localStorage.getItem('ew_plan_prices');
+        if (cached) setPrices({ ...DEFAULT_PRICES, ...JSON.parse(cached) });
+      } catch { /* ignore */ }
+      fetch('/api/free-plan', { cache: 'no-store' })
+        .then(r => (r.ok ? r.json() : null))
+        .then(json => {
+          if (json?.planPrices) setPrices({ ...DEFAULT_PRICES, ...json.planPrices });
+        })
+        .catch(() => { /* ignore */ });
+    };
+    load();
+    window.addEventListener('ew-plan-settings-updated', load);
+    return () => window.removeEventListener('ew-plan-settings-updated', load);
+  }, []);
   return (
     <footer className="bg-[#010318] p-8 pb-24 text-gray-500 text-sm mt-auto border-t border-gray-900 print:hidden">
       <div className="w-[95%] lg:w-[88%] mx-auto grid sm:grid-cols-2 md:grid-cols-4 gap-6 gap-y-8">
@@ -89,9 +110,9 @@ export const Footer: React.FC = () => {
           <div className="text-xs space-y-3">
             <p className="text-green-400 font-bold">UGX (Uganda Shillings)</p>
             <div className="space-y-1.5 text-gray-400">
-              <p>🗓 Daily — UGX 1,000</p>
-              <p>📅 Weekly — UGX 7,000</p>
-              <p>📆 Monthly — UGX 30,000</p>
+              <p>🗓 Daily — UGX {Number(prices.daily).toLocaleString()}</p>
+              <p>📅 Weekly — UGX {Number(prices.weekly).toLocaleString()}</p>
+              <p>📆 Monthly — UGX {Number(prices.monthly).toLocaleString()}</p>
             </div>
             <p className="text-[11px] text-gray-500 leading-relaxed">
               Pay securely using MTN Mobile Money or Airtel Money.

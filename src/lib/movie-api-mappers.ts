@@ -78,7 +78,12 @@ function inferReleaseYear(raw: RawCatalogMovie): number {
     return 2019;
   }
 
-  return 2024;
+  if (raw.last_synced_at) {
+    const sy = parseInt(raw.last_synced_at.substring(0, 4), 10);
+    if (!isNaN(sy) && sy >= 1990 && sy <= new Date().getFullYear()) return sy;
+  }
+
+  return new Date().getFullYear();
 }
 
 function stableNumericHash(str: string): number {
@@ -152,7 +157,16 @@ export function mapRawToMovie(raw: RawCatalogMovie): Movie {
       `High-energy Luganda translation spiced up by ${raw.vj || raw.vj_name || 'Ugandan VJ'} on EliteWatch.`,
     poster_url: raw.image || raw.poster_url || fallbackPoster,
     backdrop_url: raw.backdrop || raw.backdrop_url || raw.image || raw.poster_url || fallbackPoster,
-    release_year: raw.release_year && raw.release_year >= 1990 ? raw.release_year : year,
+    release_year: (() => {
+      if (raw.timestamp) {
+        const ty = parseInt(raw.timestamp.substring(0, 4), 10);
+        if (!isNaN(ty) && ty >= 1990 && ty <= new Date().getFullYear()) return ty;
+      }
+      if (raw.release_year && raw.release_year >= 1990) {
+        return raw.release_year === 2024 && year > 2024 ? year : raw.release_year;
+      }
+      return year;
+    })(),
     rating: typeof raw.rating === 'number' && raw.rating > 0 ? raw.rating : parseFloat((7.4 + (numForRating % 25) / 10).toFixed(1)),
     genre: finalGenres,
     vj_name: raw.vj || raw.vj_name || 'VJ Junior',

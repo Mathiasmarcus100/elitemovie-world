@@ -97,7 +97,7 @@ class MovieApiClient {
    */
   // Local persistence: repeat visits render instantly from localStorage;
   // the server cache (source=cache) refreshes in as few requests as possible.
-  private static LS_KEY = 'ew_catalog_v5';
+  private static LS_KEY = 'ew_catalog_v6';
   private static LS_MAX = 4000; // keep under typical 5MB quota with descriptions trimmed
 
   private persistLocal() {
@@ -133,9 +133,10 @@ class MovieApiClient {
   async fetchFromApi(): Promise<{ added: number; total: number }> {
     let added = this.loadLocal();
 
+    const ts = Date.now();
     const [cacheRes, liveRes] = await Promise.allSettled([
-      fetch('/api/movies?source=cache&limit=1000&page=1', { cache: 'no-store', signal: AbortSignal.timeout(8000) }),
-      fetch('/api/movies?limit=120', { cache: 'no-store', signal: AbortSignal.timeout(8000) }),
+      fetch(`/api/movies?source=cache&limit=1000&page=1&_t=${ts}`, { cache: 'no-store', signal: AbortSignal.timeout(8000) }),
+      fetch(`/api/movies?limit=120&_t=${ts}`, { cache: 'no-store', signal: AbortSignal.timeout(8000) }),
     ]);
 
     if (cacheRes.status === 'fulfilled' && cacheRes.value.ok) {

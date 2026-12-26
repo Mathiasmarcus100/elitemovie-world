@@ -96,12 +96,23 @@ async function persistMovies(movies: Array<Record<string, any>>): Promise<number
         if (h > 0 || mn > 0) durMins = h * 60 + mn;
       }
       const isSeries = !!(m.is_series || String(m.type || '').toLowerCase() === 'series' || String(m.media_type || '').toLowerCase() === 'series');
+      let releaseYear = new Date().getFullYear();
+      if (m.timestamp) {
+        const y = parseInt(String(m.timestamp).slice(0, 4), 10);
+        if (!isNaN(y) && y >= 1990 && y <= releaseYear) releaseYear = y;
+      } else if (m.title) {
+        const tm = String(m.title).match(/\b(19\d{2}|20[0-2]\d)\b/);
+        if (tm) releaseYear = parseInt(tm[1], 10);
+      } else if (m.release_year && Number(m.release_year) >= 1990) {
+        releaseYear = Number(m.release_year);
+      }
       return {
         external_movie_id: String(m.id || m.series_code || ''),
         title: m.title || 'Untitled',
         description: m.description || '',
         poster_url: m.image || m.poster_url || '',
         backdrop_url: m.backdrop || m.backdrop_url || m.image || m.poster_url || '',
+        release_year: releaseYear,
         genre,
         vj_name: m.vj || m.vj_name || 'VJ Junior',
         duration_minutes: durMins,

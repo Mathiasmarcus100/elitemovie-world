@@ -60,12 +60,27 @@ export const Home: React.FC = () => {
     setLoading(false);
 
     // Background refresh for newly synced titles
-    movieApi
-      .fetchFromApi()
-      .then(() => applyCatalog())
-      .catch(() => { /* keep bundled catalog */ });
+    const refreshLive = () => {
+      movieApi
+        .fetchFromApi()
+        .then(() => applyCatalog())
+        .catch(() => { /* keep bundled catalog */ });
+    };
+    refreshLive();
 
-    return () => { cancelled = true; };
+    const pollTimer = window.setInterval(() => {
+      if (!document.hidden) refreshLive();
+    }, 60000);
+    const onFocus = () => {
+      if (!document.hidden) refreshLive();
+    };
+    window.addEventListener('focus', onFocus);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(pollTimer);
+      window.removeEventListener('focus', onFocus);
+    };
   }, [isAdmin]);
 
   return (

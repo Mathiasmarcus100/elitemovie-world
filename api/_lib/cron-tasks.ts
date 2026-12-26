@@ -54,7 +54,7 @@ function inferYear(item: RawUpstreamItem): number {
   if (titleMatch) return parseInt(titleMatch[1], 10);
 
   const numId = Number(item.id);
-  if (!isNaN(numId)) {
+  if (!isNaN(numId) && numId > 0) {
     if (numId >= 67000) return 2026;
     if (numId >= 65000) return 2025;
     if (numId >= 60000) return 2024;
@@ -64,7 +64,7 @@ function inferYear(item: RawUpstreamItem): number {
     if (numId >= 10000) return 2020;
     return 2019;
   }
-  return 2024;
+  return new Date().getFullYear();
 }
 
 export function getServiceSupabase(): SupabaseClient | null {
@@ -271,12 +271,12 @@ export async function runSyncMovies(supabase: SupabaseClient | null, force = fal
 
     if (lastSync?.completed_at) {
       const ageMs = Date.now() - new Date(lastSync.completed_at).getTime();
-      if (ageMs < 24 * 60 * 60 * 1000) {
+      if (ageMs < 45 * 1000) {
         return {
           success: true,
           task: 'sync-movies',
           skipped: true,
-          message: 'Already synced within the last 24 hours.',
+          message: 'Already synced within the last 45 seconds.',
         };
       }
     }
@@ -352,7 +352,8 @@ export async function runSyncMovies(supabase: SupabaseClient | null, force = fal
 
   if (supabase && uniqueMap.size > 0) {
     const { count: beforeCount } = await supabase.from('movies').select('*', { count: 'exact', head: true });
-    const rows = Array.from(uniqueMap.entries()).map(([extId, raw]) => ({
+    const baseNowMs = Date.now();
+    const rows = Array.from(uniqueMap.entries()).map(([extId, raw], idx) => ({
       external_movie_id: extId,
       title: raw.title || 'Untitled',
       description: raw.description || `Translated by ${raw.vj || 'EliteWatch VJ'}`,
@@ -367,7 +368,7 @@ export async function runSyncMovies(supabase: SupabaseClient | null, force = fal
         return u.startsWith('http') ? u : `${baseUrl}${u.startsWith('/') ? u : `/${u}`}`;
       })(),
       type: raw.is_series ? 'series' : 'movie',
-      last_synced_at: new Date().toISOString(),
+      last_synced_at: new Date(baseNowMs - idx * 100).toISOString(),
     }));
 
     for (let i = 0; i < rows.length; i += 500) {

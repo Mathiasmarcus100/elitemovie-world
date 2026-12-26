@@ -7,7 +7,7 @@
 // older bundle ("PC refused to load, phone fine") keep serving stale JS/API
 // cache-first; bumping the version makes activate delete every ew-v2 cache
 // and the new worker precache the current shell.
-const CACHE_VERSION = 'ew-v7';
+const CACHE_VERSION = 'ew-v8';
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 const OFFLINE_URL = '/offline.html';
@@ -136,7 +136,9 @@ self.addEventListener('fetch', (event) => {
       (async () => {
         try {
           const fresh = await fetch(request);
-          if (fresh.ok && (url.pathname === '/api/movies' || url.pathname === '/api/movie-details')) {
+          const apiSource = url.searchParams.get('source');
+          const isLiveFeed = apiSource === 'football' || apiSource === 'channels';
+          if (fresh.ok && !isLiveFeed && (url.pathname === '/api/movies' || url.pathname === '/api/movie-details')) {
             const copy = fresh.clone();
             const cache = await caches.open(`${CACHE_VERSION}-api`);
             cache.put(request, copy);

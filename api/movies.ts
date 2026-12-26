@@ -183,7 +183,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const raw = await upstream.json();
       const list = Array.isArray(raw) ? raw : Array.isArray(raw?.data) ? raw.data : Array.isArray(raw?.channels) ? raw.channels : [];
       const enabledChannels = list.filter((ch: Record<string, unknown>) => ch && ch.enabled !== false);
-      res.setHeader('Cache-Control', 'no-store, max-age=0');
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
       return res.status(200).json({ success: true, total: enabledChannels.length, data: enabledChannels });
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Failed to load TV channels';
@@ -193,25 +193,100 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   // Live Football & Fixtures (?source=football)
   if (source === 'football') {
+    const normalizeTeam = (name: unknown) =>
+      String(name || '')
+        .toLowerCase()
+        .replace(/\b(fc|cf|sc|ac|afc|ssc|cd|ud|rc|sd|us|as)\b/g, '')
+        .replace(/[^a-z0-9]/g, '');
+
     try {
-      const upstream = await fetch(`${baseUrl}/api/football?_t=${Date.now()}`, {
-        headers,
-        cache: 'no-store',
-        signal: AbortSignal.timeout(10000),
-      });
-      if (!upstream.ok) {
-        return res.status(upstream.status).json({
-          success: false,
-          message: `Upstream football API returned ${upstream.status}`,
-          matches: [],
-        });
-      }
-      const data = await upstream.json();
+      const [upstreamResult, espnResult] = await Promise.allSettled([
+        fetch(`${baseUrl}/api/football?_t=${Date.now()}`, {
+          headers,
+          cache: 'no-store',
+          signal: AbortSignal.timeout(10000),
+        }),
+        fetch(`https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard?_t=${Date.now()}`, {
+          cache: 'no-store',
+          signal: AbortSignal.timeout(5000),
+        }),
+      ]);
+
+      const upstreamRes = upstreamResult.status === 'fulfilled' ? upstreamResult.value : null;
+      const data = upstreamRes && upstreamRes.ok ? await upstreamRes.json() : null;
       const rawMatches = Array.isArray(data?.matches) ? (data.matches as Array<Record<string, unknown>>) : [];
       const nowMs = Date.now();
 
-      // Sanitize stale upstream matches: if kickoff was > 4h ago, it cannot still be "LIVE NOW".
+      // Parse real-time ESPN scoreboard so match minutes & scores stay live even if upstream lags
+      let espnMatches: Array<Record<string, any>> = [];
+      if (espnResult.status === 'fulfilled' && espnResult.value.ok) {
+        try {
+          const espnJson = await espnResult.value.json();
+          const events = Array.isArray(espnJson?.events) ? espnJson.events : [];
+          espnMatches = events.map((ev: Record<string, any>) => {
+            const comp = ev?.competitions?.[0];
+            const competitors = Array.isArray(comp?.competitors) ? comp.competitors : [];
+            const home = competitors.find((c: any) => c.homeAway === 'home') || competitors[0] || {};
+            const away = competitors.find((c: any) => c.homeAway === 'away') || competitors[1] || {};
+            const state = String(ev?.status?.type?.state || 'pre');
+            const isLive = state === 'in';
+            const status = state === 'in' ? 'live' : state === 'post' ? 'finished' : 'upcoming';
+            const shortDetail = String(ev?.status?.type?.shortDetail || ev?.status?.displayClock || (isLive ? 'LIVE' : 'Scheduled'));
+            return {
+              id: `espn-${ev.id}`,
+              league: String(comp?.league?.name || ev?.season?.slug || 'Football').replace(/-/g, ' ').toUpperCase(),
+              status,
+              statusLabel: shortDetail,
+              minute: ev?.status?.displayClock ? String(ev.status.displayClock) : undefined,
+              homeTeam: String(home?.team?.displayName || home?.team?.name || 'Home'),
+              homeShort: String(home?.team?.abbreviation || ''),
+              homeScore: home?.score !== undefined ? Number(home.score) : null,
+              homeLogo: home?.team?.logo || undefined,
+              awayTeam: String(away?.team?.displayName || away?.team?.name || 'Away'),
+              awayShort: String(away?.team?.abbreviation || ''),
+              awayScore: away?.score !== undefined ? Number(away.score) : null,
+              awayLogo: away?.team?.logo || undefined,
+              headline: String(ev?.name || `${home?.team?.shortDisplayName || 'Home'} vs ${away?.team?.shortDisplayName || 'Away'}`),
+              kickoff: ev?.date ? String(ev.date) : undefined,
+              isLive,
+              scoreAvailable: state !== 'pre',
+            };
+          });
+        } catch { /* ignore ESPN parse failure */ }
+      }
+
+      const matchedEspnIds = new Set<string>();
+
+      // Sanitize stale upstream matches and merge live minutes/scores from ESPN
       let matches = rawMatches.map((m) => {
+        const mHome = normalizeTeam(m.homeTeam);
+        const mAway = normalizeTeam(m.awayTeam);
+        const espnHit = espnMatches.find((e) => {
+          const eHome = normalizeTeam(e.homeTeam);
+          const eAway = normalizeTeam(e.awayTeam);
+          if (!mHome || !mAway || !eHome || !eAway) return false;
+          return (
+            (eHome.includes(mHome) || mHome.includes(eHome)) &&
+            (eAway.includes(mAway) || mAway.includes(eAway))
+          );
+        });
+
+        if (espnHit) {
+          matchedEspnIds.add(String(espnHit.id));
+          return {
+            ...m,
+            status: espnHit.status,
+            statusLabel: espnHit.statusLabel,
+            minute: espnHit.minute ?? m.minute,
+            homeScore: espnHit.homeScore ?? m.homeScore,
+            awayScore: espnHit.awayScore ?? m.awayScore,
+            homeLogo: m.homeLogo || espnHit.homeLogo,
+            awayLogo: m.awayLogo || espnHit.awayLogo,
+            isLive: espnHit.isLive,
+            scoreAvailable: espnHit.scoreAvailable || Boolean(m.scoreAvailable),
+          };
+        }
+
         const kickoffMs = m.kickoff ? Date.parse(String(m.kickoff)) : NaN;
         const isStaleLive = Boolean(m.isLive) && !Number.isNaN(kickoffMs) && nowMs - kickoffMs > 4 * 3600 * 1000;
         const isPastUpcoming = m.status === 'upcoming' && !Number.isNaN(kickoffMs) && nowMs - kickoffMs > 4 * 3600 * 1000;
@@ -226,59 +301,26 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         return m;
       });
 
-      // If upstream feed is stale (>3h old), supplement with real-time ESPN soccer scoreboard.
-      const upstreamUpdatedMs = data?.updatedAt ? Date.parse(String(data.updatedAt)) : 0;
-      const isUpstreamStale = !upstreamUpdatedMs || nowMs - upstreamUpdatedMs > 3 * 3600 * 1000;
-      if (isUpstreamStale) {
-        try {
-          const espnRes = await fetch('https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard', {
-            cache: 'no-store',
-            signal: AbortSignal.timeout(5000),
-          });
-          if (espnRes.ok) {
-            const espnJson = await espnRes.json();
-            const events = Array.isArray(espnJson?.events) ? espnJson.events : [];
-            const espnMatches = events.map((ev: Record<string, any>) => {
-              const comp = ev?.competitions?.[0];
-              const competitors = Array.isArray(comp?.competitors) ? comp.competitors : [];
-              const home = competitors.find((c: any) => c.homeAway === 'home') || competitors[0] || {};
-              const away = competitors.find((c: any) => c.homeAway === 'away') || competitors[1] || {};
-              const state = String(ev?.status?.type?.state || 'pre');
-              const isLive = state === 'in';
-              const status = state === 'in' ? 'live' : state === 'post' ? 'finished' : 'upcoming';
-              return {
-                id: `espn-${ev.id}`,
-                league: String(ev?.season?.slug || comp?.league?.name || 'Football').replace(/-/g, ' ').toUpperCase(),
-                status,
-                statusLabel: String(ev?.status?.type?.shortDetail || (isLive ? 'LIVE' : 'Scheduled')),
-                homeTeam: String(home?.team?.displayName || home?.team?.name || 'Home'),
-                homeShort: String(home?.team?.abbreviation || ''),
-                homeScore: home?.score !== undefined ? Number(home.score) : null,
-                homeLogo: home?.team?.logo || undefined,
-                awayTeam: String(away?.team?.displayName || away?.team?.name || 'Away'),
-                awayShort: String(away?.team?.abbreviation || ''),
-                awayScore: away?.score !== undefined ? Number(away.score) : null,
-                awayLogo: away?.team?.logo || undefined,
-                headline: String(ev?.name || `${home?.team?.shortDisplayName || 'Home'} vs ${away?.team?.shortDisplayName || 'Away'}`),
-                kickoff: ev?.date ? String(ev.date) : undefined,
-                isLive,
-                scoreAvailable: state !== 'pre',
-              };
-            });
-            if (espnMatches.length > 0) {
-              matches = [...espnMatches, ...matches.filter((m) => m.hasDirectStream || m.streamurl)];
-            }
-          }
-        } catch { /* keep sanitized upstream matches */ }
+      const extraEspn = espnMatches.filter((e) => !matchedEspnIds.has(String(e.id)));
+      if (extraEspn.length > 0) {
+        matches = [...matches, ...extraEspn];
+      }
+
+      if (matches.length === 0 && upstreamRes && !upstreamRes.ok) {
+        return res.status(upstreamRes.status).json({
+          success: false,
+          message: `Upstream football API returned ${upstreamRes.status}`,
+          matches: [],
+        });
       }
 
       const liveCount = matches.filter((m) => Boolean(m.isLive)).length;
       const upcomingCount = matches.filter((m) => m.status === 'upcoming').length;
 
-      res.setHeader('Cache-Control', 'no-store, max-age=0');
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
       return res.status(200).json({
         success: true,
-        updatedAt: isUpstreamStale ? new Date().toISOString() : (data?.updatedAt || new Date().toISOString()),
+        updatedAt: new Date().toISOString(),
         total: matches.length,
         liveCount,
         streamableLiveCount: matches.filter((m) => Boolean(m.isLive) && Boolean(m.hasDirectStream || m.streamurl)).length,

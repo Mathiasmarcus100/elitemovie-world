@@ -1,4 +1,5 @@
 import React, { useRef, useState, useEffect, useCallback } from 'react';
+import Hls from 'hls.js';
 import {
   Play,
   Pause,
@@ -12,6 +13,7 @@ import {
   ShieldAlert,
   Settings,
   Download,
+  Radio,
 } from 'lucide-react';
 import { startMovieDownload } from '../../lib/download';
 import { supabase, isSupabaseConfigured } from '../../lib/supabase';
@@ -21,6 +23,9 @@ interface VideoPlayerProps {
   poster?: string;
   title: string;
   vjName?: string | null;
+  isLive?: boolean;
+  subtitle?: string;
+  fallbackEmbedUrl?: string;
   onProgress?: (progressSeconds: number, durationSeconds: number) => void;
   initialProgressSeconds?: number;
 }
@@ -32,6 +37,9 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   poster,
   title,
   vjName,
+  isLive = false,
+  subtitle,
+  fallbackEmbedUrl,
   onProgress,
   initialProgressSeconds = 0,
 }) => {
@@ -103,6 +111,49 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     triedFallbackRef.current = false;
     triedProxyRef.current = false;
   }, [streamUrl]);
+
+  const isHlsStream = Boolean(activeSrc && (isLive || /\.m3u8(\?|$)/i.test(activeSrc)));
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !activeSrc || !isHlsStream) return;
+
+    let hls: Hls | null = null;
+    setIsBuffering(true);
+    setHasError(false);
+    setErrorDetail(null);
+
+    if (video.canPlayType('application/vnd.apple.mpegurl')) {
+      video.src = activeSrc;
+      video.playbackRate = playbackRateRef.current;
+      video.play().catch(() => setIsBuffering(false));
+    } else if (Hls.isSupported()) {
+      hls = new Hls({ enableWorker: true, lowLatencyMode: true });
+      hls.loadSource(activeSrc);
+      hls.attachMedia(video);
+      hls.on(Hls.Events.MANIFEST_PARSED, () => {
+        video.playbackRate = playbackRateRef.current;
+        video.play().catch(() => setIsBuffering(false));
+      });
+      hls.on(Hls.Events.ERROR, (_evt, data) => {
+        if (data.fatal) {
+          setIsBuffering(false);
+          setErrorDetail('Live stream is temporarily unavailable or blocked on your network.');
+          setHasError(true);
+        }
+      });
+    } else {
+      video.src = activeSrc;
+      video.playbackRate = playbackRateRef.current;
+      video.play().catch(() => setIsBuffering(false));
+    }
+
+    return () => {
+      if (hls) hls.destroy();
+      video.removeAttribute('src');
+      video.load();
+    };
+  }, [activeSrc, isHlsStream]);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -375,7 +426,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       >
       <video
         ref={videoRef}
-        src={activeSrc}
+        src={isHlsStream ? undefined : activeSrc}
         poster={poster}
         autoPlay
         preload="auto"
@@ -384,6 +435,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         onPlay={() => { setIsPlaying(true); setHasError(false); }}
         onPause={() => setIsPlaying(false)}
         onError={async () => {
+          if (isHlsStream) return;
           // 1. If /stream/<id> fails (e.g. upstream returned HTML/502), try /download/<id> once
           if (activeSrc && /\/stream\//i.test(activeSrc) && !triedFallbackRef.current) {
             triedFallbackRef.current = true;
@@ -430,24 +482,29 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
 
       {/* Buffering indicator — streams are single large MP4s from a slow
           origin, so buffering is expected; show it instead of a frozen frame. */}
-      {isBuffering && isPlaying && (
+      {isBuffering && (isPlaying || isHlsStream) && !hasError && (
         <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none z-10 bg-black/30">
           <div className="w-12 h-12 rounded-full border-4 border-white/20 border-t-green-500 animate-spin" />
           <p className="mt-3 text-xs text-white/80 font-medium">
-            Buffering{bufferedPct > 0 ? ` — ${bufferedPct}% loaded` : '…'}
+            {isLive ? 'Loading live stream…' : `Buffering${bufferedPct > 0 ? ` — ${bufferedPct}% loaded` : '…'}`}
           </p>
         </div>
       )}
 
-      {/* Top overlay: title + VJ badge */}
+      {/* Top overlay: title + VJ/LIVE badge */}
       <div
-        className={`absolute top-0 left-0 right-0 p-3 flex items-center space-x-2 bg-gradient-to-b from-black/80 to-transparent transition-opacity duration-500 ${showControls ? 'opacity-100' : 'opacity-0'}`}
+        className={`absolute top-0 left-0 right-0 p-3 flex items-center space-x-2 bg-gradient-to-b from-black/80 to-transparent transition-opacity duration-500 pointer-events-none ${showControls ? 'opacity-100' : 'opacity-0'}`}
       >
-        {vjName && (
+        {isLive ? (
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-rose-600/90 text-white uppercase shrink-0">
+            <Radio className="w-2.5 h-2.5 animate-pulse" />
+            LIVE
+          </span>
+        ) : vjName ? (
           <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-green-600/90 text-white">
             {vjName}
           </span>
-        )}
+        ) : null}
         <span className="text-xs font-semibold text-white/90 drop-shadow truncate">{title}</span>
       </div>
 
@@ -459,22 +516,34 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
           <p className="text-xs text-neutral-400 mt-1 max-w-xs">
             {errorDetail || 'Could not load this stream.'} Try retrying or contact support on WhatsApp: 0741793565
           </p>
-          <button
-            type="button"
-            onClick={() => {
-              setHasError(false);
-              setErrorDetail(null);
-              setIsBuffering(true);
-              appliedInitialProgress.current = false;
-              if (videoRef.current) {
-                videoRef.current.load();
-                videoRef.current.play().catch(() => setIsBuffering(false));
-              }
-            }}
-            className="mt-3 px-4 py-1.5 rounded bg-green-600 hover:bg-green-500 text-white text-xs font-bold"
-          >
-            Retry Playback
-          </button>
+          <div className="flex items-center gap-2 mt-3">
+            <button
+              type="button"
+              onClick={() => {
+                setHasError(false);
+                setErrorDetail(null);
+                setIsBuffering(true);
+                appliedInitialProgress.current = false;
+                if (videoRef.current) {
+                  videoRef.current.load();
+                  videoRef.current.play().catch(() => setIsBuffering(false));
+                }
+              }}
+              className="px-4 py-1.5 rounded bg-green-600 hover:bg-green-500 text-white text-xs font-bold"
+            >
+              Retry Playback
+            </button>
+            {fallbackEmbedUrl && (
+              <a
+                href={fallbackEmbedUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="px-4 py-1.5 rounded bg-white/10 hover:bg-white/20 text-white text-xs font-bold"
+              >
+                Open Stream Player
+              </a>
+            )}
+          </div>
         </div>
       )}
 
@@ -518,25 +587,40 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       <div
         className={`absolute bottom-0 inset-x-0 bg-gradient-to-t from-black/95 via-black/60 to-transparent p-3 sm:p-4 transition-opacity duration-500 z-10 ${showControls ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
       >
-        {/* Timeline */}
-        <div className="flex items-center space-x-2 mb-2">
-          <span className="text-[11px] font-mono text-neutral-300 shrink-0">{formatTime(currentTime)}</span>
-          <div className="relative flex-1 flex items-center">
-            {/* Buffered-ahead bar (lighter track under the seek thumb) */}
-            <div className="absolute inset-x-0 h-1.5 bg-white/10 rounded-full overflow-hidden pointer-events-none">
-              <div className="h-full bg-white/25 transition-all" style={{ width: `${bufferedPct}%` }} />
+        {/* Timeline or Live Status */}
+        {isLive ? (
+          <div className="flex items-center space-x-2 mb-2">
+            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-rose-400 uppercase shrink-0">
+              <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse" />
+              LIVE
+            </span>
+            <div className="flex-1 h-1.5 bg-white/15 rounded-full overflow-hidden">
+              <div className="h-full w-full bg-green-500/80 rounded-full" />
             </div>
-            <input
-              type="range"
-              min={0}
-              max={duration || 100}
-              value={currentTime}
-              onChange={handleSeek}
-              className="relative w-full h-1.5 bg-transparent rounded-full appearance-none cursor-pointer accent-green-500 hover:h-2.5 transition-all"
-            />
+            {subtitle && (
+              <span className="text-[10px] font-mono text-neutral-400 truncate max-w-[55%]">{subtitle}</span>
+            )}
           </div>
-          <span className="text-[11px] font-mono text-neutral-400 shrink-0">{formatTime(duration)}</span>
-        </div>
+        ) : (
+          <div className="flex items-center space-x-2 mb-2">
+            <span className="text-[11px] font-mono text-neutral-300 shrink-0">{formatTime(currentTime)}</span>
+            <div className="relative flex-1 flex items-center">
+              {/* Buffered-ahead bar (lighter track under the seek thumb) */}
+              <div className="absolute inset-x-0 h-1.5 bg-white/10 rounded-full overflow-hidden pointer-events-none">
+                <div className="h-full bg-white/25 transition-all" style={{ width: `${bufferedPct}%` }} />
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={duration || 100}
+                value={currentTime}
+                onChange={handleSeek}
+                className="relative w-full h-1.5 bg-transparent rounded-full appearance-none cursor-pointer accent-green-500 hover:h-2.5 transition-all"
+              />
+            </div>
+            <span className="text-[11px] font-mono text-neutral-400 shrink-0">{formatTime(duration)}</span>
+          </div>
+        )}
 
         {/* Action Buttons */}
         <div className="flex items-center justify-between gap-1">
@@ -550,34 +634,38 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
               {isPlaying ? <Pause className="w-4 h-4 fill-white" /> : <Play className="w-4 h-4 fill-white ml-0.5" />}
             </button>
 
-            {/* Rewind 10s */}
-            <button
-              onClick={() => {
-                if (videoRef.current) {
-                  videoRef.current.currentTime = Math.max(0, videoRef.current.currentTime - 10);
-                }
-                resetHideTimer();
-              }}
-              className="p-1.5 text-neutral-300 hover:text-white transition-colors"
-              title="Rewind 10s"
-            >
-              <RotateCcw className="w-4 h-4" />
-            </button>
+            {/* Rewind 10s (movies only) */}
+            {!isLive && (
+              <button
+                onClick={() => {
+                  if (videoRef.current) {
+                    videoRef.current.currentTime = Math.max(0, videoRef.current.currentTime - 10);
+                  }
+                  resetHideTimer();
+                }}
+                className="p-1.5 text-neutral-300 hover:text-white transition-colors"
+                title="Rewind 10s"
+              >
+                <RotateCcw className="w-4 h-4" />
+              </button>
+            )}
 
-            {/* Forward 10s */}
-            <button
-              onClick={() => {
-                if (videoRef.current) {
-                  const maxT = Number.isFinite(videoRef.current.duration) ? videoRef.current.duration : Infinity;
-                  videoRef.current.currentTime = Math.min(maxT, videoRef.current.currentTime + 10);
-                }
-                resetHideTimer();
-              }}
-              className="p-1.5 text-neutral-300 hover:text-white transition-colors"
-              title="Forward 10s"
-            >
-              <RotateCw className="w-4 h-4" />
-            </button>
+            {/* Forward 10s (movies only) */}
+            {!isLive && (
+              <button
+                onClick={() => {
+                  if (videoRef.current) {
+                    const maxT = Number.isFinite(videoRef.current.duration) ? videoRef.current.duration : Infinity;
+                    videoRef.current.currentTime = Math.min(maxT, videoRef.current.currentTime + 10);
+                  }
+                  resetHideTimer();
+                }}
+                className="p-1.5 text-neutral-300 hover:text-white transition-colors"
+                title="Forward 10s"
+              >
+                <RotateCw className="w-4 h-4" />
+              </button>
+            )}
 
             {/* Volume */}
             <div className="flex items-center gap-1.5">
@@ -619,14 +707,16 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
               </svg>
             </button>
 
-            {/* Download */}
-            <button
-              onClick={handleDownload}
-              className="p-1.5 text-neutral-300 hover:text-white transition-colors"
-              title="Download"
-            >
-              <Download className="w-4 h-4" />
-            </button>
+            {/* Download (movies only) */}
+            {!isLive && (
+              <button
+                onClick={handleDownload}
+                className="p-1.5 text-neutral-300 hover:text-white transition-colors"
+                title="Download"
+              >
+                <Download className="w-4 h-4" />
+              </button>
+            )}
 
             {/* Fullscreen */}
             <button

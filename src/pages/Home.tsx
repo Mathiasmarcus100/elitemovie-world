@@ -140,7 +140,16 @@ export const Home: React.FC = () => {
       {/* Movie Catalog Rows */}
       <div className="w-[95%] lg:w-[88%] mx-auto py-10 space-y-10">
 
-        {/* Latest Movies */}
+        {/* Action Movies first */}
+        <MovieRow
+          title="Action Movies"
+          subtitle="Top action picks — VJ translated"
+          movies={genreMovies['Action'] || []}
+          loading={loading}
+          viewAllLink="/movies?genre=Action"
+        />
+
+        {/* Latest Movies second */}
         <MovieRow
           title="Latest on EliteWatch"
           subtitle="Newest releases with Luganda narration"
@@ -158,8 +167,8 @@ export const Home: React.FC = () => {
           viewAllLink="/movies"
         />
 
-        {/* Favourite Genre Sections */}
-        {FAVOURITE_GENRES.map(genre => (
+        {/* Remaining Favourite Genre Sections */}
+        {FAVOURITE_GENRES.filter(g => g !== 'Action').map(genre => (
           <MovieRow
             key={genre}
             title={`${genre} Movies`}

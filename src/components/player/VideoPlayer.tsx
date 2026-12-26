@@ -32,6 +32,36 @@ interface VideoPlayerProps {
 
 const SPEED_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, 5];
 
+type PicturePreset = 'auto' | '2160p' | '1440p' | '1080p' | '720p' | '480p' | 'custom';
+
+interface CustomPictureSettings {
+  brightness: number;
+  contrast: number;
+  saturate: number;
+}
+
+const DEFAULT_CUSTOM_PICTURE: CustomPictureSettings = {
+  brightness: 104,
+  contrast: 108,
+  saturate: 112,
+};
+
+const PICTURE_PRESETS: Array<{ id: PicturePreset; label: string; short: string; filter: string }> = [
+  { id: 'auto', label: 'Auto (Original)', short: 'HD', filter: 'none' },
+  { id: '2160p', label: '2160p 4K (Ultra)', short: '4K', filter: 'contrast(1.14) saturate(1.15) brightness(1.04)' },
+  { id: '1440p', label: '1440p QHD (Crisp)', short: '1440p', filter: 'contrast(1.10) saturate(1.12) brightness(1.03)' },
+  { id: '1080p', label: '1080p FHD (Enhanced)', short: '1080p', filter: 'contrast(1.06) saturate(1.08) brightness(1.02)' },
+  { id: '720p', label: '720p HD', short: '720p', filter: 'contrast(1.02) saturate(1.03)' },
+  { id: '480p', label: '480p SD', short: '480p', filter: 'none' },
+];
+
+interface HlsQualityLevel {
+  index: number;
+  height: number;
+  bitrate: number;
+  label: string;
+}
+
 export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   streamUrl,
   poster,
@@ -60,6 +90,30 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   const [errorDetail, setErrorDetail] = useState<string | null>(null);
   const [playbackRate, setPlaybackRate] = useState(1);
   const [showSpeedMenu, setShowSpeedMenu] = useState(false);
+  const [showQualityMenu, setShowQualityMenu] = useState(false);
+  const [hlsLevels, setHlsLevels] = useState<HlsQualityLevel[]>([]);
+  const [selectedHlsLevel, setSelectedHlsLevel] = useState<number>(-1);
+  const [picturePreset, setPicturePreset] = useState<PicturePreset>(() => {
+    try {
+      const saved = localStorage.getItem('ew_picture_preset') as PicturePreset | null;
+      return saved || '1080p';
+    } catch {
+      return '1080p';
+    }
+  });
+  const [customPicture, setCustomPicture] = useState<CustomPictureSettings>(() => {
+    try {
+      const raw = localStorage.getItem('ew_custom_picture');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (typeof parsed?.brightness === 'number' && typeof parsed?.contrast === 'number' && typeof parsed?.saturate === 'number') {
+          return parsed;
+        }
+      }
+    } catch { /* ignore */ }
+    return DEFAULT_CUSTOM_PICTURE;
+  });
+  const hlsRef = useRef<Hls | null>(null);
   const [rotated, setRotated] = useState(false);
   const [nativeLandscapeLocked, setNativeLandscapeLocked] = useState(false);
   const [isBuffering, setIsBuffering] = useState(false);
@@ -119,6 +173,9 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     if (!video || !activeSrc || !isHlsStream) return;
 
     let hls: Hls | null = null;
+    hlsRef.current = null;
+    setHlsLevels([]);
+    setSelectedHlsLevel(-1);
     setIsBuffering(true);
     setHasError(false);
     setErrorDetail(null);
@@ -128,10 +185,20 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       video.playbackRate = playbackRateRef.current;
       video.play().catch(() => setIsBuffering(false));
     } else if (Hls.isSupported()) {
-      hls = new Hls({ enableWorker: true, lowLatencyMode: true });
+      hls = new Hls({ enableWorker: true, lowLatencyMode: true, startLevel: -1 });
+      hlsRef.current = hls;
       hls.loadSource(activeSrc);
       hls.attachMedia(video);
-      hls.on(Hls.Events.MANIFEST_PARSED, () => {
+      hls.on(Hls.Events.MANIFEST_PARSED, (_evt, data) => {
+        const levels: HlsQualityLevel[] = (data?.levels || [])
+          .map((lvl, idx) => ({
+            index: idx,
+            height: Number(lvl.height || 0),
+            bitrate: Number(lvl.bitrate || 0),
+            label: lvl.height ? `${lvl.height}p${lvl.height >= 1080 ? ' FHD' : lvl.height >= 720 ? ' HD' : ''}` : `${Math.round((lvl.bitrate || 0) / 1000)} kbps`,
+          }))
+          .sort((a, b) => b.height - a.height || b.bitrate - a.bitrate);
+        setHlsLevels(levels);
         video.playbackRate = playbackRateRef.current;
         video.play().catch(() => setIsBuffering(false));
       });
@@ -150,6 +217,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
 
     return () => {
       if (hls) hls.destroy();
+      hlsRef.current = null;
       video.removeAttribute('src');
       video.load();
     };
@@ -366,6 +434,44 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     resetHideTimer();
   };
 
+  const selectPicturePreset = (preset: PicturePreset) => {
+    setPicturePreset(preset);
+    try { localStorage.setItem('ew_picture_preset', preset); } catch { /* ignore */ }
+    if (preset !== 'custom') setShowQualityMenu(false);
+    resetHideTimer();
+  };
+
+  const updateCustomPicture = (patch: Partial<CustomPictureSettings>) => {
+    setCustomPicture((prev) => {
+      const next = { ...prev, ...patch };
+      try { localStorage.setItem('ew_custom_picture', JSON.stringify(next)); } catch { /* ignore */ }
+      return next;
+    });
+    setPicturePreset('custom');
+    try { localStorage.setItem('ew_picture_preset', 'custom'); } catch { /* ignore */ }
+  };
+
+  const selectHlsLevel = (levelIdx: number) => {
+    setSelectedHlsLevel(levelIdx);
+    if (hlsRef.current) {
+      hlsRef.current.currentLevel = levelIdx;
+    }
+    setShowQualityMenu(false);
+    resetHideTimer();
+  };
+
+  const videoFilter =
+    picturePreset === 'custom'
+      ? `brightness(${customPicture.brightness / 100}) contrast(${customPicture.contrast / 100}) saturate(${customPicture.saturate / 100})`
+      : PICTURE_PRESETS.find((p) => p.id === picturePreset)?.filter || 'none';
+
+  const activeQualityBadge =
+    hlsLevels.length > 1 && selectedHlsLevel !== -1
+      ? `${hlsLevels.find((l) => l.index === selectedHlsLevel)?.height || ''}p`
+      : picturePreset === 'custom'
+        ? 'Custom'
+        : PICTURE_PRESETS.find((p) => p.id === picturePreset)?.short || 'HD';
+
   const handleDownload = async () => {
     if (!streamUrl) return;
     setDownloadNotice(null);
@@ -431,6 +537,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         autoPlay
         preload="auto"
         className="w-full h-full object-contain cursor-pointer"
+        style={{ filter: videoFilter }}
         onClick={togglePlay}
         onPlay={() => { setIsPlaying(true); setHasError(false); }}
         onPause={() => setIsPlaying(false)}
@@ -567,6 +674,111 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         </div>
       )}
 
+      {/* Quality & Picture menu popup */}
+      {showQualityMenu && (
+        <div className="absolute bottom-20 right-4 w-56 max-h-72 overflow-y-auto bg-black/95 border border-white/20 rounded-lg z-30 shadow-xl">
+          {hlsLevels.length > 1 && (
+            <div>
+              <div className="px-3 py-1.5 text-[10px] text-gray-400 border-b border-white/10 font-bold">
+                STREAM RESOLUTION
+              </div>
+              <button
+                type="button"
+                onClick={() => selectHlsLevel(-1)}
+                className={`w-full text-left px-3.5 py-1.5 text-xs transition-colors ${selectedHlsLevel === -1 ? 'bg-green-600 text-white font-bold' : 'text-gray-200 hover:bg-white/10'}`}
+              >
+                Auto (Best Available)
+              </button>
+              {hlsLevels.map((lvl) => (
+                <button
+                  key={lvl.index}
+                  type="button"
+                  onClick={() => selectHlsLevel(lvl.index)}
+                  className={`w-full text-left px-3.5 py-1.5 text-xs transition-colors ${selectedHlsLevel === lvl.index ? 'bg-green-600 text-white font-bold' : 'text-gray-200 hover:bg-white/10'}`}
+                >
+                  {lvl.label}
+                </button>
+              ))}
+            </div>
+          )}
+
+          <div className="px-3 py-1.5 text-[10px] text-gray-400 border-y border-white/10 font-bold">
+            PICTURE QUALITY
+          </div>
+          {PICTURE_PRESETS.map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              onClick={() => selectPicturePreset(p.id)}
+              className={`w-full text-left px-3.5 py-1.5 text-xs transition-colors ${picturePreset === p.id ? 'bg-green-600 text-white font-bold' : 'text-gray-200 hover:bg-white/10'}`}
+            >
+              {p.label}
+            </button>
+          ))}
+          <button
+            type="button"
+            onClick={() => selectPicturePreset('custom')}
+            className={`w-full text-left px-3.5 py-1.5 text-xs border-t border-white/10 transition-colors ${picturePreset === 'custom' ? 'bg-green-600 text-white font-bold' : 'text-gray-200 hover:bg-white/10'}`}
+          >
+            Custom Picture…
+          </button>
+
+          {picturePreset === 'custom' && (
+            <div className="p-3 border-t border-white/10 space-y-2 text-[11px] text-gray-200">
+              <div>
+                <div className="flex justify-between mb-0.5">
+                  <span>Brightness</span>
+                  <span className="font-mono">{customPicture.brightness}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={75}
+                  max={135}
+                  value={customPicture.brightness}
+                  onChange={(e) => updateCustomPicture({ brightness: Number(e.target.value) })}
+                  className="w-full h-1 bg-white/20 rounded-full appearance-none cursor-pointer accent-green-500"
+                />
+              </div>
+              <div>
+                <div className="flex justify-between mb-0.5">
+                  <span>Contrast / Sharpness</span>
+                  <span className="font-mono">{customPicture.contrast}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={80}
+                  max={140}
+                  value={customPicture.contrast}
+                  onChange={(e) => updateCustomPicture({ contrast: Number(e.target.value) })}
+                  className="w-full h-1 bg-white/20 rounded-full appearance-none cursor-pointer accent-green-500"
+                />
+              </div>
+              <div>
+                <div className="flex justify-between mb-0.5">
+                  <span>Color</span>
+                  <span className="font-mono">{customPicture.saturate}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={75}
+                  max={150}
+                  value={customPicture.saturate}
+                  onChange={(e) => updateCustomPicture({ saturate: Number(e.target.value) })}
+                  className="w-full h-1 bg-white/20 rounded-full appearance-none cursor-pointer accent-green-500"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => updateCustomPicture(DEFAULT_CUSTOM_PICTURE)}
+                className="w-full py-1 rounded bg-white/10 hover:bg-white/20 text-[10px] font-bold text-white"
+              >
+                Reset Custom
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Speed menu popup */}
       {showSpeedMenu && (
         <div className="absolute bottom-20 right-4 bg-black/95 border border-white/20 rounded-lg overflow-hidden z-30 shadow-xl">
@@ -686,9 +898,25 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
 
           {/* Right group */}
           <div className="flex items-center gap-1 sm:gap-2">
+            {/* Quality / Picture */}
+            <button
+              type="button"
+              onClick={() => {
+                setShowQualityMenu((q) => !q);
+                setShowSpeedMenu(false);
+              }}
+              className="px-2 py-1 rounded bg-white/10 hover:bg-white/20 text-white transition-colors text-[10px] font-extrabold tracking-wide"
+              title="Picture Quality"
+            >
+              {activeQualityBadge}
+            </button>
+
             {/* Speed */}
             <button
-              onClick={() => setShowSpeedMenu(m => !m)}
+              onClick={() => {
+                setShowSpeedMenu(m => !m);
+                setShowQualityMenu(false);
+              }}
               className="p-1.5 text-neutral-300 hover:text-white transition-colors flex items-center gap-1 text-[10px] font-bold"
               title="Playback Speed"
             >

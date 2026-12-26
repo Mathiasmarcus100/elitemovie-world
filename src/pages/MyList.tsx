@@ -3,39 +3,98 @@ import { movieApi } from '../lib/movie-api';
 import { Movie } from '../lib/movie-api-types';
 import { MovieGrid } from '../components/movie/MovieGrid';
 import { Link } from 'react-router-dom';
+import { useAuth } from '../lib/auth';
+import { supabase, isSupabaseConfigured } from '../lib/supabase';
 
 export const MyList: React.FC = () => {
+  const { user } = useAuth();
   const [movies, setMovies] = useState<Movie[]>([]);
   const [loading, setLoading] = useState(true);
   const [myListIds, setMyListIds] = useState<Set<string>>(() => {
-    const saved = localStorage.getItem('em_mylist');
-    return saved ? new Set(JSON.parse(saved)) : new Set();
+    try {
+      const saved = localStorage.getItem('em_mylist');
+      return saved ? new Set(JSON.parse(saved)) : new Set();
+    } catch {
+      return new Set();
+    }
   });
 
   useEffect(() => {
+    if (!user?.id || !isSupabaseConfigured()) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const { data, error } = await supabase
+          .from('my_list')
+          .select('external_movie_id')
+          .eq('user_id', user.id);
+        if (error || !data || cancelled) return;
+        const dbIds = data.map((r: { external_movie_id: string }) => String(r.external_movie_id));
+        if (dbIds.length > 0) {
+          setMyListIds((prev) => {
+            const merged = new Set([...Array.from(prev), ...dbIds]);
+            localStorage.setItem('em_mylist', JSON.stringify(Array.from(merged)));
+            return merged;
+          });
+        }
+      } catch { /* ignore */ }
+    })();
+    return () => { cancelled = true; };
+  }, [user?.id]);
+
+  useEffect(() => {
+    let cancelled = false;
     async function load() {
       setLoading(true);
       try {
-        const res = await movieApi.getMovies();
         const savedIds = Array.from(myListIds);
-        const filtered = res.data.filter(m => savedIds.includes(m.external_movie_id));
-        setMovies(filtered);
+        if (savedIds.length === 0) {
+          if (!cancelled) setMovies([]);
+          return;
+        }
+        const res = await movieApi.getMovies();
+        const byId = new Map(res.data.map((m) => [m.external_movie_id, m]));
+        const missingIds = savedIds.filter((id) => !byId.has(id));
+        if (missingIds.length > 0) {
+          const fetched = await Promise.all(
+            missingIds.map((id) => movieApi.getMovieDetails(id).catch(() => null))
+          );
+          fetched.forEach((r: { data: Movie | null } | null) => {
+            if (r?.data) byId.set(r.data.external_movie_id, r.data);
+          });
+        }
+        const resolved = savedIds.map((id) => byId.get(id)).filter((m): m is Movie => !!m);
+        if (!cancelled) setMovies(resolved);
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     }
-    load();
+    void load();
+    return () => { cancelled = true; };
   }, [myListIds]);
 
-  const handleToggleMyList = (movie: Movie) => {
+  const handleToggleMyList = async (movie: Movie) => {
     const next = new Set(myListIds);
-    if (next.has(movie.external_movie_id)) {
+    const removing = next.has(movie.external_movie_id);
+    if (removing) {
       next.delete(movie.external_movie_id);
     } else {
       next.add(movie.external_movie_id);
     }
     setMyListIds(next);
     localStorage.setItem('em_mylist', JSON.stringify(Array.from(next)));
+    if (user?.id && isSupabaseConfigured()) {
+      try {
+        if (removing) {
+          await supabase.from('my_list').delete().match({ user_id: user.id, external_movie_id: movie.external_movie_id });
+        } else {
+          await supabase.from('my_list').upsert(
+            { user_id: user.id, external_movie_id: movie.external_movie_id },
+            { onConflict: 'user_id,external_movie_id' }
+          );
+        }
+      } catch { /* ignore */ }
+    }
   };
 
   return (

@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, createContext, useContext, ReactNode } from 'react';
-import { UserProfile, Subscription, Notification } from './movie-api-types';
+import type { UserProfile, Subscription, Notification } from './movie-api-types';
 import { supabase, isSupabaseConfigured } from './supabase';
-import { showSystemNotification } from './pwa';
+import { showSystemNotification, subscribeToWebPush } from './pwa';
 
 interface AuthContextType {
   user: UserProfile | null;
@@ -182,11 +182,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const res = await fetch('/api/notifications', { headers, cache: 'no-store' });
         if (!res.ok || cancelled) return;
         const json = await res.json().catch(() => ({}));
-        const serverNotifs: Notification[] = Array.isArray(json.notifications) ? json.notifications : [];
+        const serverNotifs: Notification[] = (Array.isArray(json.notifications) ? json.notifications : []).filter(
+          (n: Notification) => n.user_id === 'all' || (!!user?.id && n.user_id === user.id)
+        );
         if (cancelled) return;
+        if (typeof window !== 'undefined' && 'Notification' in window && window.Notification.permission === 'granted') {
+          void subscribeToWebPush(token || undefined);
+        }
         // Preserve locally-marked-read state for ids the server has not
         // PATCHed yet (by-id read marking is also sent to the server).
-        const localReadIds = new Set(localNotifs.filter(n => n.read).map(n => n.id));
+        const localReadIds = new Set(loadNotifications(uid).filter(n => n.read).map(n => n.id));
         try {
           const raw = localStorage.getItem('ew_read_notif_ids');
           const arr = raw ? JSON.parse(raw) : [];
@@ -672,10 +677,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const resetPassword = async (email: string): Promise<{ success: boolean; error?: string }> => {
     try {
-      if (isSupabaseConfigured()) {
-        const { error } = await supabase.auth.resetPasswordForEmail(email, {
-          redirectTo: `${window.location.origin}/reset-password`
+      const redirectTo = `${window.location.origin}/reset-password`;
+      try {
+        const res = await fetch('/api/users', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'reset-password', email, redirectTo }),
         });
+        const json = await res.json().catch(() => ({}));
+        if (res.ok && json.success) {
+          return { success: true };
+        }
+        if (!json.fallbackToSupabase) {
+          return { success: false, error: json.message || 'Failed to send reset email.' };
+        }
+      } catch {
+        /* fall back to Supabase built-in email */
+      }
+
+      if (isSupabaseConfigured()) {
+        const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo });
         if (error) return { success: false, error: error.message };
         return { success: true };
       }
@@ -757,7 +778,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return { success: false, error: String(json.message || `Failed to send notification (HTTP ${res.status}).`) };
       }
       const saved: Notification = json.notification;
-      if (saved) {
+      if (saved && (saved.user_id === 'all' || saved.user_id === user?.id)) {
         setNotifications(prev => {
           const updated = [saved, ...prev];
           saveNotifications(updated);

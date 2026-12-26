@@ -53,6 +53,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   const [playbackRate, setPlaybackRate] = useState(1);
   const [showSpeedMenu, setShowSpeedMenu] = useState(false);
   const [rotated, setRotated] = useState(false);
+  const [nativeLandscapeLocked, setNativeLandscapeLocked] = useState(false);
   const [isBuffering, setIsBuffering] = useState(false);
   const [bufferedPct, setBufferedPct] = useState(0);
   const [downloadNotice, setDownloadNotice] = useState<string | null>(null);
@@ -75,6 +76,13 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       hideTimer.current = setTimeout(() => setShowControls(false), 5000);
     }
   }, [isPlaying]);
+
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent('ew-player-fullscreen', { detail: { active: isFullscreen || rotated } }));
+    return () => {
+      window.dispatchEvent(new CustomEvent('ew-player-fullscreen', { detail: { active: false } }));
+    };
+  }, [isFullscreen, rotated]);
 
   useEffect(() => {
     return () => { if (hideTimer.current) clearTimeout(hideTimer.current); };
@@ -271,7 +279,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   };
 
   const handleRotate = async () => {
-    const nextRotated = !rotated;
+    const nextRotated = !(rotated || nativeLandscapeLocked);
     if ('screen' in window && 'orientation' in window.screen) {
       try {
         const so = (window.screen as unknown as { orientation: { lock?: (o: string) => Promise<void>; unlock?: () => void } }).orientation;
@@ -280,16 +288,22 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
             await containerRef.current.requestFullscreen();
           }
           await so.lock('landscape');
-          setRotated(true);
+          setNativeLandscapeLocked(true);
+          setRotated(false);
           resetHideTimer();
           return;
         } else if (!nextRotated && so.unlock) {
           so.unlock();
+          setNativeLandscapeLocked(false);
+          if (document.fullscreenElement && document.exitFullscreen) {
+            await document.exitFullscreen().catch(() => {});
+          }
         }
       } catch {
         // Fallback to CSS rotated fullscreen overlay when orientation lock is unsupported
       }
     }
+    setNativeLandscapeLocked(false);
     setRotated(nextRotated);
     resetHideTimer();
   };
@@ -575,7 +589,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
                 min={0}
                 max={1}
                 step={0.05}
-                value={volume}
+                value={isMuted ? 0 : volume}
                 onChange={handleVolumeChange}
                 className="w-14 sm:w-20 h-1 bg-white/20 rounded-full appearance-none cursor-pointer accent-green-500"
               />

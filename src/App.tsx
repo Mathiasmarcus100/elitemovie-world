@@ -31,6 +31,7 @@ import { TvChannels } from './pages/TvChannels';
 import { Football } from './pages/Football';
 import { AdminMovieGate } from './components/auth/AdminMovieGate';
 import { PwaInstallBanner } from './components/pwa/PwaInstallBanner';
+import { SocialFloatingPopup } from './components/layout/SocialFloatingPopup';
 import { PaymentModalProvider } from './components/payment/PaymentModal';
 
 export function App() {
@@ -43,6 +44,7 @@ export function App() {
           <Navbar />
           <NotificationPopup />
           <PwaInstallBanner />
+          <SocialFloatingPopup />
           <main className="flex-1 pb-24">
             <BackBar />
             <Routes>

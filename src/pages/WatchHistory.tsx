@@ -1,7 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Bell, CheckCheck } from 'lucide-react';
 import { useAuth } from '../lib/auth';
+import { supabase, isSupabaseConfigured } from '../lib/supabase';
+import { movieApi } from '../lib/movie-api';
 
 interface HistoryRecord {
   external_movie_id: string;
@@ -14,7 +16,7 @@ interface HistoryRecord {
 }
 
 export const WatchHistory: React.FC = () => {
-  const { notifications, unreadCount, markNotificationRead, markAllNotificationsRead } = useAuth();
+  const { user, notifications, unreadCount, markNotificationRead, markAllNotificationsRead } = useAuth();
   const [history, setHistory] = useState<HistoryRecord[]>(() => {
     try {
       const saved = localStorage.getItem('em_history');
@@ -24,9 +26,75 @@ export const WatchHistory: React.FC = () => {
     }
   });
 
-  const clearHistory = () => {
+  useEffect(() => {
+    if (!user?.id || !isSupabaseConfigured()) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const { data, error } = await supabase
+          .from('watch_history')
+          .select('*')
+          .eq('user_id', user.id)
+          .order('last_watched_at', { ascending: false })
+          .limit(30);
+        if (error || !data || cancelled) return;
+
+        const localMap = new Map<string, HistoryRecord>();
+        try {
+          const saved = JSON.parse(localStorage.getItem('em_history') || '[]') as HistoryRecord[];
+          saved.forEach((h) => localMap.set(h.external_movie_id, h));
+        } catch { /* ignore */ }
+
+        const mergedRows: HistoryRecord[] = await Promise.all(
+          data.map(async (row: Record<string, unknown>) => {
+            const id = String(row.external_movie_id || '');
+            const existing = localMap.get(id);
+            let title = existing?.title || '';
+            let poster = existing?.poster_url || '';
+            if (!title) {
+              const res = await movieApi.getMovieDetails(id).catch(() => null);
+              if (res?.data) {
+                title = res.data.title;
+                poster = res.data.poster_url;
+              }
+            }
+            return {
+              external_movie_id: id,
+              title: title || 'Watched Title',
+              poster_url: poster || '/icons/icon-192.png',
+              progress_seconds: Number(row.progress_seconds || existing?.progress_seconds || 0),
+              duration_seconds: Number(row.duration_seconds || existing?.duration_seconds || 0),
+              completed: Boolean(row.completed ?? existing?.completed),
+              last_watched_at: String(row.last_watched_at || existing?.last_watched_at || new Date().toISOString()),
+            };
+          })
+        );
+
+        const seen = new Set(mergedRows.map((r) => r.external_movie_id));
+        const combined = [
+          ...mergedRows,
+          ...Array.from(localMap.values()).filter((l) => !seen.has(l.external_movie_id)),
+        ]
+          .sort((a, b) => new Date(b.last_watched_at).getTime() - new Date(a.last_watched_at).getTime())
+          .slice(0, 30);
+
+        if (!cancelled) {
+          setHistory(combined);
+          localStorage.setItem('em_history', JSON.stringify(combined));
+        }
+      } catch { /* keep local history */ }
+    })();
+    return () => { cancelled = true; };
+  }, [user?.id]);
+
+  const clearHistory = async () => {
     localStorage.removeItem('em_history');
     setHistory([]);
+    if (user?.id && isSupabaseConfigured()) {
+      try {
+        await supabase.from('watch_history').delete().eq('user_id', user.id);
+      } catch { /* ignore */ }
+    }
   };
 
   const formatTime = (secs: number) => {

@@ -1,5 +1,6 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { createClient } from '@supabase/supabase-js';
+import webpush from 'web-push';
 
 type NotificationRow = {
   id: string;
@@ -10,6 +11,43 @@ type NotificationRow = {
   read_by?: string[] | null;
   created_at: string;
 };
+
+type StoredPushSub = {
+  endpoint: string;
+  keys: { p256dh: string; auth: string };
+  user_id?: string | null;
+  updated_at?: string;
+};
+
+const PUSH_SETTINGS_KEY = 'push_subscriptions';
+
+function configureWebPush(): string | null {
+  const pub = process.env.VAPID_PUBLIC_KEY?.trim();
+  const priv = process.env.VAPID_PRIVATE_KEY?.trim();
+  if (!pub || !priv) return null;
+  webpush.setVapidDetails('mailto:admin@elite-watch.site', pub, priv);
+  return pub;
+}
+
+async function loadPushSubs(supabase: NonNullable<ReturnType<typeof getServiceClient>>): Promise<StoredPushSub[]> {
+  try {
+    const { data } = await supabase
+      .from('site_settings')
+      .select('setting_value')
+      .eq('setting_key', PUSH_SETTINGS_KEY)
+      .maybeSingle();
+    return Array.isArray(data?.setting_value) ? (data.setting_value as StoredPushSub[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+async function savePushSubs(supabase: NonNullable<ReturnType<typeof getServiceClient>>, subs: StoredPushSub[]) {
+  await supabase.from('site_settings').upsert(
+    { setting_key: PUSH_SETTINGS_KEY, setting_value: subs, updated_at: new Date().toISOString() },
+    { onConflict: 'setting_key' }
+  );
+}
 
 function getServiceClient() {
   const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
@@ -53,6 +91,41 @@ function serialize(row: NotificationRow, userId?: string) {
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   res.setHeader('Cache-Control', 'no-store');
+
+  // GET /api/notifications?action=vapid -> return public VAPID key for Web Push
+  if (req.method === 'GET' && req.query?.action === 'vapid') {
+    const publicKey = process.env.VAPID_PUBLIC_KEY?.trim() || '';
+    return res.status(200).json({ success: true, publicKey });
+  }
+
+  // PUT /api/notifications -> register or update a browser Web Push subscription
+  if (req.method === 'PUT') {
+    const supabase = getServiceClient();
+    if (!supabase) return res.status(500).json({ success: false, message: 'Supabase service role is not configured.' });
+
+    const sub = req.body?.subscription;
+    if (!sub?.endpoint || !sub?.keys?.p256dh || !sub?.keys?.auth) {
+      return res.status(400).json({ success: false, message: 'Valid push subscription is required.' });
+    }
+
+    let callerId: string | null = null;
+    const token = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
+    if (token) {
+      const { data } = await supabase.auth.getUser(token);
+      if (data?.user?.id) callerId = data.user.id;
+    }
+
+    const existing = await loadPushSubs(supabase);
+    const filtered = existing.filter((item) => item.endpoint !== String(sub.endpoint));
+    filtered.unshift({
+      endpoint: String(sub.endpoint),
+      keys: { p256dh: String(sub.keys.p256dh), auth: String(sub.keys.auth) },
+      user_id: callerId,
+      updated_at: new Date().toISOString(),
+    });
+    await savePushSubs(supabase, filtered.slice(0, 2000));
+    return res.status(200).json({ success: true });
+  }
 
   // GET /api/notifications -> notifications visible to the signed-in user (or
   // guest-visible broadcasts when called without a token).
@@ -136,7 +209,47 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       return res.status(500).json({ success: false, message: insertError?.message || 'Failed to save notification.' });
     }
 
-    return res.status(201).json({ success: true, notification: serialize(data as NotificationRow) });
+    // Send Web Push alerts so users receive it even when the app/browser tab is closed.
+    let pushSent = 0;
+    if (configureWebPush()) {
+      const subs = await loadPushSubs(supabase);
+      const matching = target === 'all'
+        ? subs
+        : subs.filter((s) => s.user_id === target);
+
+      if (matching.length > 0) {
+        const expiredEndpoints = new Set<string>();
+        const payload = JSON.stringify({
+          title,
+          message,
+          url: '/history',
+          tag: `ew-notif-${data.id}`,
+        });
+
+        await Promise.allSettled(
+          matching.map(async (s) => {
+            try {
+              await webpush.sendNotification({ endpoint: s.endpoint, keys: s.keys }, payload);
+              pushSent += 1;
+            } catch (err: unknown) {
+              const statusCode = (err as { statusCode?: number })?.statusCode;
+              if (statusCode === 404 || statusCode === 410) {
+                expiredEndpoints.add(s.endpoint);
+              }
+            }
+          })
+        );
+
+        if (expiredEndpoints.size > 0) {
+          await savePushSubs(
+            supabase,
+            subs.filter((s) => !expiredEndpoints.has(s.endpoint))
+          );
+        }
+      }
+    }
+
+    return res.status(201).json({ success: true, notification: serialize(data as NotificationRow), pushSent });
   }
 
   // PATCH /api/notifications -> mark one (or all) notifications read for caller.
@@ -159,21 +272,21 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (readError) return res.status(500).json({ success: false, message: readError.message });
 
     const rows = (data || []) as NotificationRow[];
-    const updates = rows
-      .map((row) => ({
-        id: row.id,
-        read_by: Array.from(new Set([...(Array.isArray(row.read_by) ? row.read_by.map(String) : []), caller.id])),
-      }))
-      .filter((row) => row.id);
-
-    if (updates.length > 0) {
+    let updatedCount = 0;
+    for (const row of rows) {
+      if (!row.id) continue;
+      const nextReadBy = Array.from(
+        new Set([...(Array.isArray(row.read_by) ? row.read_by.map(String) : []), caller.id])
+      );
       const { error: updateError } = await supabase
         .from('notifications')
-        .upsert(updates, { onConflict: 'id' });
+        .update({ read_by: nextReadBy })
+        .eq('id', row.id);
       if (updateError) return res.status(500).json({ success: false, message: updateError.message });
+      updatedCount += 1;
     }
 
-    return res.status(200).json({ success: true, updated: updates.length });
+    return res.status(200).json({ success: true, updated: updatedCount });
   }
 
   return res.status(405).json({ success: false, message: 'Method not allowed' });

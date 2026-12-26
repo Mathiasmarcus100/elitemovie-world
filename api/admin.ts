@@ -444,6 +444,24 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       return res.status(200).json({ success: true, action, saved: clean });
     }
 
+    if (action === 'set-social-links') {
+      const whatsapp = String(body.whatsapp || '').trim();
+      const telegram = String(body.telegram || '').trim();
+      const clean = { whatsapp, telegram };
+      const { error: sErr } = await supabase.from('site_settings').upsert(
+        {
+          setting_key: 'social_links',
+          setting_value: clean,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'setting_key' }
+      );
+      if (sErr) {
+        return res.status(500).json({ success: false, message: `Failed to save social links: ${sErr.message}` });
+      }
+      return res.status(200).json({ success: true, action, saved: clean });
+    }
+
     return res.status(400).json({ success: false, message: `Unknown action: ${action}` });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Admin action failed';

@@ -66,7 +66,12 @@ class MovieApiClient {
         const idx = this.masterCatalog.findIndex(x => x.external_movie_id === m.external_movie_id);
         if (idx !== -1) {
           const existing = this.masterCatalog[idx];
-          const nextTs = m.timestamp && !existing.timestamp ? m.timestamp : existing.timestamp;
+          const mTs = m.timestamp ? Date.parse(m.timestamp) : NaN;
+          const eTs = existing.timestamp ? Date.parse(existing.timestamp) : NaN;
+          const nextTs =
+            m.timestamp && (!existing.timestamp || (!Number.isNaN(mTs) && !Number.isNaN(eTs) && mTs > eTs))
+              ? m.timestamp
+              : existing.timestamp;
           const nextStream = m.stream_url && (!existing.stream_url || /shacks\.tech/i.test(existing.stream_url))
             ? m.stream_url
             : existing.stream_url;

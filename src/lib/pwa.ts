@@ -51,13 +51,61 @@ export function isStandalone(): boolean {
   }
 }
 
-export async function requestNotificationPermissionAndSync(): Promise<NotificationPermission | 'unsupported'> {
+function urlBase64ToUint8Array(base64String: string): Uint8Array {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const rawData = window.atob(base64);
+  const outputArray = new Uint8Array(rawData.length);
+  for (let i = 0; i < rawData.length; ++i) {
+    outputArray[i] = rawData.charCodeAt(i);
+  }
+  return outputArray;
+}
+
+export async function subscribeToWebPush(authToken?: string): Promise<boolean> {
+  if (
+    typeof window === 'undefined' ||
+    !('Notification' in window) ||
+    !('serviceWorker' in navigator) ||
+    !('PushManager' in window) ||
+    Notification.permission !== 'granted'
+  ) {
+    return false;
+  }
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) {
+      const vapidRes = await fetch('/api/notifications?action=vapid', { cache: 'no-store' });
+      const vapidJson = await vapidRes.json().catch(() => ({}));
+      const publicKey = String(vapidJson?.publicKey || '').trim();
+      if (!publicKey) return false;
+      sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(publicKey) as BufferSource,
+      });
+    }
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (authToken) headers.Authorization = `Bearer ${authToken}`;
+    const res = await fetch('/api/notifications', {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify({ subscription: sub.toJSON() }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function requestNotificationPermissionAndSync(authToken?: string): Promise<NotificationPermission | 'unsupported'> {
   if (typeof window === 'undefined' || !('Notification' in window)) return 'unsupported';
   let perm = Notification.permission;
   if (perm === 'default') {
     perm = await Notification.requestPermission();
   }
   if (perm === 'granted' && 'serviceWorker' in navigator) {
+    void subscribeToWebPush(authToken);
     try {
       const reg = await navigator.serviceWorker.ready;
       const periodic = (reg as ServiceWorkerRegistration & {

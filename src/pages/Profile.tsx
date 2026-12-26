@@ -84,13 +84,15 @@ export const Profile: React.FC = () => {
             <h3 className="font-bold text-white border-b border-gray-800 pb-2">Subscription</h3>
             <div className="flex justify-between">
               <span className="text-gray-400">Plan:</span>
-              <span className={`font-bold capitalize ${isSubActive ? 'text-green-400' : 'text-gray-500'}`}>
-                {subscription?.plan || 'Free'}
+              <span className={`font-bold capitalize ${isSubActive || hasFreeAccess ? 'text-green-400' : 'text-gray-500'}`}>
+                {isSubActive ? (subscription?.plan || 'VIP') : hasFreeAccess ? 'Global Free Plan' : (subscription?.plan || 'Free')}
               </span>
             </div>
             <div className="flex justify-between">
               <span className="text-gray-400">Status:</span>
-              <span className={isSubActive ? 'text-green-400' : 'text-red-400'}>{isSubActive ? 'Active' : 'Expired'}</span>
+              <span className={isSubActive || hasFreeAccess ? 'text-green-400 font-semibold' : 'text-red-400'}>
+                {isSubActive ? 'Active' : hasFreeAccess ? 'Active (Free Plan ON)' : 'Expired'}
+              </span>
             </div>
             {isSubActive && subscription?.expires_at && (
               <div className="flex justify-between">

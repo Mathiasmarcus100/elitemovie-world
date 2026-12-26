@@ -58,22 +58,33 @@ export const MovieDetails: React.FC = () => {
 
   const toggleMyList = async () => {
     if (!movie) return;
-    const saved = localStorage.getItem('em_mylist');
-    const set: Set<string> = saved ? new Set(JSON.parse(saved)) : new Set();
-    if (set.has(movie.external_movie_id)) {
-      set.delete(movie.external_movie_id);
-      setInMyList(false);
-      if (user && isSupabaseConfigured()) {
-        await supabase.from('my_list').delete().match({ user_id: user.id, external_movie_id: movie.external_movie_id });
-      }
-    } else {
+    let set: Set<string> = new Set();
+    try {
+      const saved = localStorage.getItem('em_mylist');
+      if (saved) set = new Set(JSON.parse(saved));
+    } catch { /* ignore */ }
+    const adding = !set.has(movie.external_movie_id);
+    if (adding) {
       set.add(movie.external_movie_id);
       setInMyList(true);
-      if (user && isSupabaseConfigured()) {
-        await supabase.from('my_list').upsert({ user_id: user.id, external_movie_id: movie.external_movie_id }, { onConflict: 'user_id,external_movie_id' });
-      }
+    } else {
+      set.delete(movie.external_movie_id);
+      setInMyList(false);
     }
     localStorage.setItem('em_mylist', JSON.stringify(Array.from(set)));
+
+    if (user && isSupabaseConfigured()) {
+      try {
+        if (adding) {
+          await supabase.from('my_list').upsert(
+            { user_id: user.id, external_movie_id: movie.external_movie_id },
+            { onConflict: 'user_id,external_movie_id' }
+          );
+        } else {
+          await supabase.from('my_list').delete().match({ user_id: user.id, external_movie_id: movie.external_movie_id });
+        }
+      } catch { /* local watchlist already updated */ }
+    }
   };
 
   const handleDownload = async () => {
@@ -267,7 +278,10 @@ export const MovieDetails: React.FC = () => {
                   </p>
                 )}
                 <button
-                  onClick={() => setIsPlaying(true)}
+                  onClick={() => {
+                    handleProgress(initialProgress || 1, (movie.duration_minutes || 90) * 60);
+                    setIsPlaying(true);
+                  }}
                   disabled={!hasActiveAccess}
                   className={`px-6 py-2.5 rounded text-white font-bold text-sm shadow transition-colors ${hasActiveAccess ? 'bg-green-500 hover:bg-green-600' : 'bg-gray-600 cursor-not-allowed opacity-60'}`}
                 >

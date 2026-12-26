@@ -32,15 +32,23 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const { data } = await service
     .from('site_settings')
     .select('setting_key, setting_value')
-    .in('setting_key', ['free_plan_enabled', 'subscription_plan_prices', 'subscription_plans_enabled']);
+    .in('setting_key', ['free_plan_enabled', 'subscription_plan_prices', 'subscription_plans_enabled', 'social_links']);
 
   let freePlanEnabled = false;
   let planPrices = { ...DEFAULT_PLAN_PRICES };
   let planStatus = { ...DEFAULT_PLAN_STATUS };
+  let socialLinks = { whatsapp: '', telegram: '' };
 
   for (const row of data || []) {
     if (row.setting_key === 'free_plan_enabled') {
       freePlanEnabled = row.setting_value === true;
+    }
+    if (row.setting_key === 'social_links' && row.setting_value && typeof row.setting_value === 'object') {
+      const val = row.setting_value as Record<string, unknown>;
+      socialLinks = {
+        whatsapp: typeof val.whatsapp === 'string' ? val.whatsapp : '',
+        telegram: typeof val.telegram === 'string' ? val.telegram : '',
+      };
     }
     if (row.setting_key === 'subscription_plan_prices' && row.setting_value && typeof row.setting_value === 'object') {
       const val = row.setting_value as Record<string, unknown>;
@@ -66,5 +74,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     freePlanEnabled,
     planPrices,
     planStatus,
+    socialLinks,
   });
 }

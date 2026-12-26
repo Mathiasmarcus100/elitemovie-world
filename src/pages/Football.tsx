@@ -12,23 +12,36 @@ export const Football: React.FC = () => {
   const [league, setLeague] = useState('All');
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState<FootballMatch | null>(null);
+  const [updatedAt, setUpdatedAt] = useState<string>('');
 
-  const load = async () => {
-    setLoading(true);
+  const load = async (silent = false) => {
+    if (!silent) setLoading(true);
     setError('');
     try {
       const feed = await fetchFootballMatches();
       setMatches(feed.matches);
       setLiveCount(feed.liveCount);
+      setUpdatedAt(feed.updatedAt);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load football matches');
+      if (!silent) setError(err instanceof Error ? err.message : 'Failed to load football matches');
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
   useEffect(() => {
     void load();
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void load(true);
+    }, 30000);
+    const onFocus = () => {
+      if (!document.hidden) void load(true);
+    };
+    window.addEventListener('focus', onFocus);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', onFocus);
+    };
   }, []);
 
   const leagues = useMemo(() => {
@@ -72,6 +85,7 @@ export const Football: React.FC = () => {
             </h1>
             <p className="text-xs text-gray-400">
               Live matches, scores, and streams from the UG Mov Football API
+              {updatedAt ? ` • Updated ${new Date(updatedAt).toLocaleTimeString()}` : ''}
             </p>
           </div>
         </div>

@@ -6,4 +6,4 @@ Disallow: /profile
 Disallow: /my-list
 Disallow: /history
 
-Sitemap: https://elitemovie-world.vercel.app/sitemap.xml
+Sitemap: https://elite-watch.site/sitemap.xml

@@ -67,10 +67,31 @@ export const Admin: React.FC = () => {
   });
   const [freePlanSaving, setFreePlanSaving] = useState(false);
 
+  // Social group/channel links (WhatsApp & Telegram floating popup)
+  const [socialWhatsapp, setSocialWhatsapp] = useState('');
+  const [socialTelegram, setSocialTelegram] = useState('');
+  const [socialSaveMsg, setSocialSaveMsg] = useState('');
+
   // Users & Payments
   const [usersList, setUsersList] = useState<UserProfile[]>([]);
   const [userSearch, setUserSearch] = useState('');
   const [paymentsList, setPaymentsList] = useState<PaymentRecord[]>([]);
+  const [subscriptionsList, setSubscriptionsList] = useState<Array<{
+    id: string;
+    user_id: string;
+    username?: string | null;
+    email?: string | null;
+    phone?: string | null;
+    plan: string;
+    status: string;
+    effective_status?: string;
+    amount: number;
+    currency?: string;
+    starts_at?: string;
+    expires_at?: string;
+    created_at: string;
+  }>>([]);
+  const [subStatusFilter, setSubStatusFilter] = useState<'all' | 'active' | 'pending' | 'cancelled'>('all');
   const [loadingUsers, setLoadingUsers] = useState(false);
   const [usersError, setUsersError] = useState('');
   const [grantMsg, setGrantMsg] = useState('');
@@ -126,6 +147,10 @@ export const Admin: React.FC = () => {
             setPlanStatus(val);
             try { localStorage.setItem('ew_plan_status', JSON.stringify(val)); } catch { /* ignore */ }
           }
+          if (json.socialLinks && typeof json.socialLinks === 'object') {
+            setSocialWhatsapp(String(json.socialLinks.whatsapp || ''));
+            setSocialTelegram(String(json.socialLinks.telegram || ''));
+          }
         })
         .catch(() => { /* keep optimistic/local value */ });
     }
@@ -150,6 +175,9 @@ export const Admin: React.FC = () => {
               setUsersList(payload.users as UserProfile[]);
               if (Array.isArray(payload.payments)) {
                 setPaymentsList(payload.payments as PaymentRecord[]);
+              }
+              if (Array.isArray(payload.subscriptions)) {
+                setSubscriptionsList(payload.subscriptions);
               }
               return;
             }
@@ -496,13 +524,29 @@ export const Admin: React.FC = () => {
             </div>
 
             {notifTarget === 'individual' && (
-              <input
-                type="text"
-                value={notifUserId}
-                onChange={e => setNotifUserId(e.target.value)}
-                placeholder="User ID (tap a user in the Users tab to fill this)"
-                className="w-full bg-[#010318] text-white text-sm rounded p-3 border border-gray-700 focus:outline-none focus:border-green-500"
-              />
+              <div className="space-y-2">
+                {usersList.length > 0 && (
+                  <select
+                    value={notifUserId}
+                    onChange={e => setNotifUserId(e.target.value)}
+                    className="w-full bg-[#010318] text-white text-sm rounded p-3 border border-gray-700 focus:outline-none focus:border-blue-500"
+                  >
+                    <option value="">-- Select a specific user --</option>
+                    {usersList.map(u => (
+                      <option key={u.id} value={u.id}>
+                        {u.username} {u.phone ? `(${u.country_code || ''} ${u.phone})` : ''} {u.email ? `— ${u.email}` : ''}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <input
+                  type="text"
+                  value={notifUserId}
+                  onChange={e => setNotifUserId(e.target.value)}
+                  placeholder="User ID or username (or select above / tap Notify in Users tab)"
+                  className="w-full bg-[#010318] text-white text-sm rounded p-3 border border-gray-700 focus:outline-none focus:border-green-500"
+                />
+              </div>
             )}
 
             <input
@@ -739,7 +783,7 @@ export const Admin: React.FC = () => {
 
       {/* Subscriptions Tab */}
       {activeTab === 'subscriptions' && (
-        <div className="max-w-xl space-y-5">
+        <div className="max-w-4xl space-y-5">
           <div className="bg-[#060817] p-6 rounded border border-gray-800 space-y-4">
             <h3 className="font-bold text-white flex items-center gap-2">
               <CreditCard className="w-4 h-4 text-amber-400" />
@@ -813,6 +857,94 @@ export const Admin: React.FC = () => {
               Save Subscription Fees
             </button>
           </div>
+
+          {/* All Subscriptions History (Successful, Pending, Canceled/Expired) */}
+          <div className="bg-[#060817] p-6 rounded border border-gray-800 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <h3 className="font-bold text-white flex items-center gap-2">
+                <CreditCard className="w-4 h-4 text-green-400" />
+                Subscriptions History ({subscriptionsList.length})
+              </h3>
+              <div className="flex flex-wrap gap-1.5 text-[11px]">
+                {([
+                  { key: 'all', label: 'All' },
+                  { key: 'active', label: 'Successful / Active' },
+                  { key: 'pending', label: 'Pending' },
+                  { key: 'cancelled', label: 'Canceled / Expired' },
+                ] as const).map((f) => (
+                  <button
+                    key={f.key}
+                    type="button"
+                    onClick={() => setSubStatusFilter(f.key)}
+                    className={`px-2.5 py-1 rounded font-bold transition-colors ${
+                      subStatusFilter === f.key
+                        ? 'bg-green-600 text-white'
+                        : 'bg-[#010318] text-gray-400 border border-gray-800 hover:text-white'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {(() => {
+              const filteredSubs = subscriptionsList.filter((s) => {
+                const st = (s.effective_status || s.status || '').toLowerCase();
+                if (subStatusFilter === 'all') return true;
+                if (subStatusFilter === 'active') return st === 'active';
+                if (subStatusFilter === 'pending') return st === 'pending';
+                if (subStatusFilter === 'cancelled') return st === 'cancelled' || st === 'canceled' || st === 'expired' || st === 'revoked' || st === 'failed';
+                return true;
+              });
+              if (filteredSubs.length === 0) {
+                return <p className="text-xs text-gray-500 py-3">No subscriptions match this filter.</p>;
+              }
+              return (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs border-collapse">
+                    <thead>
+                      <tr className="border-b border-gray-800 text-gray-400 uppercase text-[10px]">
+                        <th className="py-2 pr-3">User</th>
+                        <th className="py-2 pr-3">Phone</th>
+                        <th className="py-2 pr-3">Plan</th>
+                        <th className="py-2 pr-3">Amount</th>
+                        <th className="py-2 pr-3">Status</th>
+                        <th className="py-2 pr-3">Expires</th>
+                        <th className="py-2 pr-3">Created</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-800/60">
+                      {filteredSubs.slice(0, 100).map((s) => {
+                        const st = (s.effective_status || s.status || '').toLowerCase();
+                        return (
+                          <tr key={s.id} className="hover:bg-white/5">
+                            <td className="py-2 pr-3 text-white font-semibold">{s.username || s.email || s.user_id}</td>
+                            <td className="py-2 pr-3 text-gray-300">{s.phone || '—'}</td>
+                            <td className="py-2 pr-3 capitalize text-gray-200">{s.plan}</td>
+                            <td className="py-2 pr-3 text-white">{s.currency || 'UGX'} {Number(s.amount || 0).toLocaleString()}</td>
+                            <td className="py-2 pr-3">
+                              <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                                st === 'active'
+                                  ? 'bg-green-500/20 text-green-300'
+                                  : st === 'pending'
+                                    ? 'bg-yellow-500/20 text-yellow-300'
+                                    : 'bg-red-500/20 text-red-300'
+                              }`}>
+                                {st}
+                              </span>
+                            </td>
+                            <td className="py-2 pr-3 text-gray-400 whitespace-nowrap">{s.expires_at ? new Date(s.expires_at).toLocaleDateString() : '—'}</td>
+                            <td className="py-2 pr-3 text-gray-400 whitespace-nowrap">{new Date(s.created_at).toLocaleString()}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              );
+            })()}
+          </div>
         </div>
       )}
 
@@ -845,6 +977,63 @@ export const Admin: React.FC = () => {
                 <span className="text-gray-400">Hosting</span>
                 <span className="text-white">Vercel (Free Plan — 1 cron/day)</span>
               </div>
+            </div>
+          </div>
+
+          <div className="bg-[#060817] p-6 rounded border border-gray-800 space-y-4">
+            <h3 className="font-bold text-white flex items-center gap-2">
+              💬 WhatsApp &amp; Telegram Popup Links
+            </h3>
+            <p className="text-xs text-gray-400">
+              Add your WhatsApp and/or Telegram group or channel links. They appear in a floating popup at the bottom-right corner of the app. Leave a field blank to hide that icon.
+            </p>
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-semibold text-gray-300 mb-1">WhatsApp Group / Channel Link</label>
+                <input
+                  type="url"
+                  value={socialWhatsapp}
+                  onChange={e => setSocialWhatsapp(e.target.value)}
+                  placeholder="https://chat.whatsapp.com/..."
+                  className="w-full bg-[#010318] text-white text-xs rounded p-2.5 border border-gray-700 focus:outline-none focus:border-green-500"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-gray-300 mb-1">Telegram Group / Channel Link</label>
+                <input
+                  type="url"
+                  value={socialTelegram}
+                  onChange={e => setSocialTelegram(e.target.value)}
+                  placeholder="https://t.me/..."
+                  className="w-full bg-[#010318] text-white text-xs rounded p-2.5 border border-gray-700 focus:outline-none focus:border-blue-500"
+                />
+              </div>
+              {socialSaveMsg && (
+                <div className={`text-xs p-2 rounded font-semibold ${socialSaveMsg.startsWith('✓') ? 'bg-green-900/40 text-green-400' : 'bg-red-900/40 text-red-400'}`}>
+                  {socialSaveMsg}
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={async () => {
+                  setSocialSaveMsg('');
+                  try {
+                    await adminApi({
+                      action: 'set-social-links',
+                      whatsapp: socialWhatsapp.trim(),
+                      telegram: socialTelegram.trim(),
+                    });
+                    window.dispatchEvent(new Event('ew-social-links-updated'));
+                    setSocialSaveMsg('✓ WhatsApp & Telegram links saved!');
+                    setTimeout(() => setSocialSaveMsg(''), 3000);
+                  } catch (err) {
+                    setSocialSaveMsg(`⚠ ${err instanceof Error ? err.message : 'Failed to save links'}`);
+                  }
+                }}
+                className="px-5 py-2.5 bg-green-600 hover:bg-green-500 text-white font-bold text-xs rounded transition-colors"
+              >
+                Save Community Links
+              </button>
             </div>
           </div>
         </div>

@@ -7,7 +7,8 @@ import { VideoPlayer } from '../components/player/VideoPlayer';
 import { useAuth } from '../lib/auth';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import { usePaymentModal } from '../components/payment/PaymentModal';
-import { startMovieDownload } from '../lib/download';
+import { startMovieDownload, DownloadQuality } from '../lib/download';
+import { DownloadQualityModal } from '../components/movie/DownloadQualityModal';
 
 export const MovieDetails: React.FC = () => {
   const { id } = useParams<{ id: string }>();
@@ -18,6 +19,7 @@ export const MovieDetails: React.FC = () => {
   const [isPlaying, setIsPlaying] = useState(false);
   const [inMyList, setInMyList] = useState(false);
   const [downloadMsg, setDownloadMsg] = useState('');
+  const [showDownloadModal, setShowDownloadModal] = useState(false);
   const [initialProgress, setInitialProgress] = useState(0);
   const lastSavedTimeRef = useRef(-15);
 
@@ -96,10 +98,19 @@ export const MovieDetails: React.FC = () => {
       openPaymentModal();
       return;
     }
+    setShowDownloadModal(true);
+  };
 
-    setDownloadMsg('Preparing download…');
+  const handleConfirmDownload = async (quality: DownloadQuality) => {
+    setShowDownloadModal(false);
+    if (!movie?.stream_url) return;
+
+    setDownloadMsg(`Preparing ${quality === 'original' ? '' : `${quality.toUpperCase()} `}download…`);
     try {
-      await startMovieDownload(movie.stream_url, movie.title);
+      await startMovieDownload(movie.stream_url, movie.title, {
+        quality,
+        externalMetadata: movie.external_metadata,
+      });
     } catch (err) {
       setDownloadMsg(`⚠ ${err instanceof Error ? err.message : 'Download failed — please try again or use Stream instead.'}`);
       return;
@@ -112,7 +123,7 @@ export const MovieDetails: React.FC = () => {
       external_movie_id: movie.external_movie_id,
       title: movie.title,
       poster_url: movie.poster_url,
-      file_size: (movie.external_metadata?.size as string) || 'HD',
+      file_size: quality !== 'original' ? quality.toUpperCase() : ((movie.external_metadata?.size as string) || 'HD'),
       downloaded_at: new Date().toISOString(),
     };
 
@@ -218,6 +229,7 @@ export const MovieDetails: React.FC = () => {
             poster={movie.backdrop_url}
             title={movie.title}
             vjName={movie.vj_name}
+            externalMetadata={movie.external_metadata}
             onProgress={handleProgress}
             initialProgressSeconds={initialProgress}
           />
@@ -358,6 +370,17 @@ export const MovieDetails: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {movie.stream_url && (
+        <DownloadQualityModal
+          open={showDownloadModal}
+          title={movie.title}
+          streamUrl={movie.stream_url}
+          externalMetadata={movie.external_metadata}
+          onClose={() => setShowDownloadModal(false)}
+          onConfirm={handleConfirmDownload}
+        />
+      )}
     </div>
   );
 };

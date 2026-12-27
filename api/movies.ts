@@ -211,7 +211,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         .replace(/[^a-z0-9]/g, '');
 
     try {
-      const [upstreamResult, espnResult] = await Promise.allSettled([
+      const [upstreamResult, espnResult, channelsResult] = await Promise.allSettled([
         fetch(`${baseUrl}/api/football?_t=${Date.now()}`, {
           headers,
           cache: 'no-store',
@@ -221,7 +221,35 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           cache: 'no-store',
           signal: AbortSignal.timeout(5000),
         }),
+        fetch(`${baseUrl}/api/channels`, {
+          headers,
+          cache: 'no-store',
+          signal: AbortSignal.timeout(6000),
+        }),
       ]);
+
+      // Extract live sports channels so live football matches always have working backup feeds
+      let sportsChannels: Array<{ id: string; name: string; streamurl: string; category?: string }> = [];
+      if (channelsResult.status === 'fulfilled' && channelsResult.value.ok) {
+        try {
+          const chJson = await channelsResult.value.json();
+          const chList = Array.isArray(chJson) ? chJson : Array.isArray(chJson?.data) ? chJson.data : Array.isArray(chJson?.channels) ? chJson.channels : [];
+          sportsChannels = chList
+            .filter((ch: Record<string, unknown>) => {
+              if (!ch || ch.enabled === false) return false;
+              const hay = `${ch.name || ''} ${ch.category || ''}`.toLowerCase();
+              const u = String(ch.streamurl || ch.playingurl || '');
+              return Boolean(u) && /\b(sport|sports|football|soccer|fifa|bein|mutv|barca|madrid|premier|super\s*sport|espn|arena)\b/i.test(hay);
+            })
+            .slice(0, 8)
+            .map((ch: Record<string, unknown>) => ({
+              id: String(ch.id || ''),
+              name: String(ch.name || 'Sports TV'),
+              streamurl: String(ch.streamurl || ch.playingurl || ''),
+              category: String(ch.category || 'Sports'),
+            }));
+        } catch { /* ignore channel parse failure */ }
+      }
 
       const upstreamRes = upstreamResult.status === 'fulfilled' ? upstreamResult.value : null;
       const data = upstreamRes && upstreamRes.ok ? await upstreamRes.json() : null;
@@ -317,6 +345,31 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         matches = [...matches, ...extraEspn];
       }
 
+      // Ensure live matches without a direct stream still get working live sports TV feeds
+      if (sportsChannels.length > 0) {
+        matches = matches.map((m) => {
+          const hasAnyStream = Boolean(
+            m.streamurl ||
+            m.embedurl ||
+            (Array.isArray(m.streams) && m.streams.length > 0)
+          );
+          if (hasAnyStream || !m.isLive) return m;
+          const backupFeeds = sportsChannels.slice(0, 4).map((ch) => ({
+            name: ch.name,
+            streamurl: ch.streamurl,
+            kind: 'hls',
+          }));
+          return {
+            ...m,
+            hasDirectStream: true,
+            channelName: m.channelName || backupFeeds[0].name,
+            streamurl: backupFeeds[0].streamurl,
+            streamkind: 'hls',
+            streams: backupFeeds,
+          };
+        });
+      }
+
       if (matches.length === 0 && upstreamRes && !upstreamRes.ok) {
         return res.status(upstreamRes.status).json({
           success: false,
@@ -336,6 +389,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         liveCount,
         streamableLiveCount: matches.filter((m) => Boolean(m.isLive) && Boolean(m.hasDirectStream || m.streamurl)).length,
         upcomingCount,
+        sportsChannels,
         matches,
       });
     } catch (err: unknown) {

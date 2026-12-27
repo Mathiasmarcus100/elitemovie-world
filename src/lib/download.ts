@@ -1,12 +1,59 @@
 import { supabase, isSupabaseConfigured } from './supabase';
 
+export type DownloadQuality = 'original' | '480p' | '720p' | '1080p' | '4k';
+
+export interface DownloadQualityOption {
+  id: DownloadQuality;
+  label: string;
+  badge: string;
+  description: string;
+}
+
+export const DOWNLOAD_QUALITY_OPTIONS: DownloadQualityOption[] = [
+  { id: '4k', label: '4K Ultra HD (2160p)', badge: '4K', description: 'Highest clarity • Largest file size' },
+  { id: '1080p', label: '1080p Full HD', badge: 'FHD', description: 'Sharp detail for TV & large screens' },
+  { id: '720p', label: '720p HD', badge: 'HD', description: 'Balanced quality & mobile data' },
+  { id: '480p', label: '480p SD', badge: 'SD', description: 'Data saver • Faster download' },
+  { id: 'original', label: 'Original / Auto', badge: 'AUTO', description: 'Default upstream source file' },
+];
+
+export function resolveDownloadUrlForQuality(
+  streamUrl: string,
+  quality: DownloadQuality = 'original',
+  externalMetadata?: Record<string, unknown>
+): { url: string; isDedicatedQuality: boolean; sizeLabel?: string } {
+  const qualityUrls = (externalMetadata?.quality_urls || {}) as Record<string, unknown>;
+  const qualitySizes = (externalMetadata?.quality_sizes || {}) as Record<string, unknown>;
+  const lookupKeys = quality === '4k' ? ['4k', '2160p'] : [quality];
+
+  for (const key of lookupKeys) {
+    const candidate = qualityUrls[key];
+    if (typeof candidate === 'string' && candidate.trim()) {
+      const sizeVal = qualitySizes[key];
+      return {
+        url: candidate.trim(),
+        isDedicatedQuality: true,
+        sizeLabel: typeof sizeVal === 'string' ? sizeVal : undefined,
+      };
+    }
+  }
+
+  return {
+    url: streamUrl,
+    isDedicatedQuality: false,
+    sizeLabel: typeof externalMetadata?.size === 'string' ? externalMetadata.size : undefined,
+  };
+}
+
 /** Build the authenticated same-origin download URL for a stream URL. */
 export function buildDownloadHref(streamUrl: string, filename: string): string {
   return `/api/download?url=${encodeURIComponent(streamUrl)}&filename=${encodeURIComponent(filename)}&mode=redirect`;
 }
 
-export function sanitizeDownloadName(title: string): string {
-  return `${title.replace(/[^a-z0-9]/gi, '_')}_EliteWatch.mp4`;
+export function sanitizeDownloadName(title: string, quality?: DownloadQuality): string {
+  const base = title.replace(/[^a-z0-9]/gi, '_');
+  const qTag = quality && quality !== 'original' ? `_${quality.toUpperCase()}` : '';
+  return `${base}${qTag}_EliteWatch.mp4`;
 }
 
 /** Convert an upstream /stream/<id> URL to the /download/<id> file URL. */
@@ -27,9 +74,15 @@ export function toDownloadUrl(streamUrl: string): string {
  *
  * Throws an Error with a user-facing message on failure (e.g. login required).
  */
-export async function startMovieDownload(streamUrl: string, title: string): Promise<string> {
-  const safeName = sanitizeDownloadName(title);
-  const targetUrl = toDownloadUrl(streamUrl);
+export async function startMovieDownload(
+  streamUrl: string,
+  title: string,
+  options?: { quality?: DownloadQuality; externalMetadata?: Record<string, unknown> }
+): Promise<string> {
+  const quality = options?.quality || 'original';
+  const resolved = resolveDownloadUrlForQuality(streamUrl, quality, options?.externalMetadata);
+  const safeName = sanitizeDownloadName(title, resolved.isDedicatedQuality ? quality : 'original');
+  const targetUrl = toDownloadUrl(resolved.url);
   const href = buildDownloadHref(targetUrl, safeName);
 
   const getAuthHeaders = async (forceRefresh = false): Promise<Record<string, string>> => {

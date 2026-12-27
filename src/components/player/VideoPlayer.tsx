@@ -15,7 +15,8 @@ import {
   Download,
   Radio,
 } from 'lucide-react';
-import { startMovieDownload } from '../../lib/download';
+import { startMovieDownload, DownloadQuality } from '../../lib/download';
+import { DownloadQualityModal } from '../movie/DownloadQualityModal';
 import { supabase, isSupabaseConfigured } from '../../lib/supabase';
 
 interface VideoPlayerProps {
@@ -26,6 +27,7 @@ interface VideoPlayerProps {
   isLive?: boolean;
   subtitle?: string;
   fallbackEmbedUrl?: string;
+  externalMetadata?: Record<string, unknown>;
   onProgress?: (progressSeconds: number, durationSeconds: number) => void;
   initialProgressSeconds?: number;
 }
@@ -70,6 +72,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   isLive = false,
   subtitle,
   fallbackEmbedUrl,
+  externalMetadata,
   onProgress,
   initialProgressSeconds = 0,
 }) => {
@@ -119,7 +122,9 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   const [isBuffering, setIsBuffering] = useState(false);
   const [bufferedPct, setBufferedPct] = useState(0);
   const [downloadNotice, setDownloadNotice] = useState<string | null>(null);
+  const [showDownloadModal, setShowDownloadModal] = useState(false);
   const [activeSrc, setActiveSrc] = useState<string | undefined>(streamUrl);
+  const [useFallbackEmbed, setUseFallbackEmbed] = useState(false);
   const triedFallbackRef = useRef(false);
   const triedProxyRef = useRef(false);
   const stallTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -162,17 +167,23 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
 
   useEffect(() => {
     setActiveSrc(streamUrl);
+    setUseFallbackEmbed(false);
     triedFallbackRef.current = false;
     triedProxyRef.current = false;
-  }, [streamUrl]);
+  }, [streamUrl, fallbackEmbedUrl]);
 
-  const isHlsStream = Boolean(activeSrc && (isLive || /\.m3u8(\?|$)/i.test(activeSrc)));
+  const isHlsStream = Boolean(
+    activeSrc &&
+    (/\.m3u8(\?|$)/i.test(activeSrc) || (isLive && !/\.(mp4|webm|ogg|mpd)(\?|$)/i.test(activeSrc)))
+  );
 
   useEffect(() => {
     const video = videoRef.current;
-    if (!video || !activeSrc || !isHlsStream) return;
+    if (!video || !activeSrc || !isHlsStream || useFallbackEmbed) return;
 
     let hls: Hls | null = null;
+    let networkRetries = 0;
+    let mediaRetries = 0;
     hlsRef.current = null;
     setHlsLevels([]);
     setSelectedHlsLevel(-1);
@@ -185,7 +196,17 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       video.playbackRate = playbackRateRef.current;
       video.play().catch(() => setIsBuffering(false));
     } else if (Hls.isSupported()) {
-      hls = new Hls({ enableWorker: true, lowLatencyMode: true, startLevel: -1 });
+      hls = new Hls({
+        enableWorker: true,
+        lowLatencyMode: false,
+        startLevel: -1,
+        manifestLoadingTimeOut: 15000,
+        levelLoadingTimeOut: 15000,
+        fragLoadingTimeOut: 20000,
+        manifestLoadingMaxRetry: 3,
+        levelLoadingMaxRetry: 3,
+        fragLoadingMaxRetry: 4,
+      });
       hlsRef.current = hls;
       hls.loadSource(activeSrc);
       hls.attachMedia(video);
@@ -203,11 +224,31 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         video.play().catch(() => setIsBuffering(false));
       });
       hls.on(Hls.Events.ERROR, (_evt, data) => {
-        if (data.fatal) {
-          setIsBuffering(false);
-          setErrorDetail('Live stream is temporarily unavailable or blocked on your network.');
-          setHasError(true);
+        if (!data.fatal) return;
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR && networkRetries < 2) {
+          networkRetries += 1;
+          hls?.startLoad();
+          return;
         }
+        if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRetries < 2) {
+          mediaRetries += 1;
+          hls?.recoverMediaError();
+          return;
+        }
+        if (fallbackEmbedUrl) {
+          setIsBuffering(false);
+          setHasError(false);
+          setUseFallbackEmbed(true);
+          return;
+        }
+        setIsBuffering(false);
+        const status = Number(data?.response?.code || 0);
+        setErrorDetail(
+          status === 502 || status === 503
+            ? 'Live channel is temporarily offline on the upstream server (502). Try another channel or retry shortly.'
+            : 'Live stream is temporarily unavailable or blocked on your network.'
+        );
+        setHasError(true);
       });
     } else {
       video.src = activeSrc;
@@ -221,7 +262,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       video.removeAttribute('src');
       video.load();
     };
-  }, [activeSrc, isHlsStream]);
+  }, [activeSrc, isHlsStream, useFallbackEmbed, fallbackEmbedUrl]);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -472,11 +513,17 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         ? 'Custom'
         : PICTURE_PRESETS.find((p) => p.id === picturePreset)?.short || 'HD';
 
-  const handleDownload = async () => {
+  const handleDownload = () => {
+    if (!streamUrl) return;
+    setShowDownloadModal(true);
+  };
+
+  const handleConfirmDownload = async (quality: DownloadQuality) => {
+    setShowDownloadModal(false);
     if (!streamUrl) return;
     setDownloadNotice(null);
     try {
-      await startMovieDownload(streamUrl, title);
+      await startMovieDownload(streamUrl, title, { quality, externalMetadata });
       setDownloadNotice('Download started — check your downloads.');
       setTimeout(() => setDownloadNotice(null), 4000);
     } catch (err) {
@@ -493,6 +540,20 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       ? `${h}:${m < 10 ? '0' : ''}${m}:${s < 10 ? '0' : ''}${s}`
       : `${m}:${s < 10 ? '0' : ''}${s}`;
   };
+
+  if (useFallbackEmbed && fallbackEmbedUrl) {
+    return (
+      <div className="relative aspect-video w-full rounded-xl overflow-hidden bg-black border border-white/10">
+        <iframe
+          src={fallbackEmbedUrl}
+          title={title}
+          allow="autoplay; fullscreen; encrypted-media"
+          allowFullScreen
+          className="w-full h-full border-0"
+        />
+      </div>
+    );
+  }
 
   if (!isAuthorizedStream) {
     return (
@@ -552,6 +613,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
           }
           // 2. If direct upstream fails (e.g. ISP blocks upstream host without VPN),
           //    route via /api/download proxy using a signed ticket.
+          let upstreamStatus = 0;
           if (streamUrl && /^https?:\/\//i.test(streamUrl) && !triedProxyRef.current && isSupabaseConfigured()) {
             triedProxyRef.current = true;
             try {
@@ -562,6 +624,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
                   `/api/download?url=${encodeURIComponent(streamUrl)}&filename=${encodeURIComponent(`${title}.mp4`)}`,
                   { method: 'HEAD', headers: { Authorization: `Bearer ${token}` } }
                 );
+                upstreamStatus = headRes.status;
                 const ticket = headRes.headers.get('X-Download-Ticket');
                 if (headRes.ok && ticket) {
                   setActiveSrc(`/api/download?ticket=${encodeURIComponent(ticket)}`);
@@ -571,15 +634,23 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
               }
             } catch { /* fall through to error state */ }
           }
+          if (fallbackEmbedUrl) {
+            setIsBuffering(false);
+            setHasError(false);
+            setUseFallbackEmbed(true);
+            return;
+          }
           const mediaErr = videoRef.current?.error;
           const codeMsg =
-            mediaErr?.code === 2
-              ? 'Network error while loading video.'
-              : mediaErr?.code === 3
-                ? 'Video decoding failed.'
-                : mediaErr?.code === 4
-                  ? 'Video format or stream source is unavailable.'
-                  : 'Could not load this stream.';
+            upstreamStatus === 502 || upstreamStatus === 503
+              ? 'Upstream media server is temporarily unavailable for this title (502). Please try again later.'
+              : mediaErr?.code === 2
+                ? 'Network error while loading video.'
+                : mediaErr?.code === 3
+                  ? 'Video decoding failed (unsupported codec).'
+                  : mediaErr?.code === 4
+                    ? 'Video format or stream source is unavailable.'
+                    : 'Could not load this stream.';
           setErrorDetail(codeMsg);
           setIsBuffering(false);
           setHasError(true);
@@ -658,6 +729,16 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         <div className="absolute top-12 right-3 z-30 max-w-xs rounded-lg bg-black/90 border border-white/15 px-3 py-2 text-[11px] text-white shadow-lg">
           {downloadNotice}
         </div>
+      )}
+      {streamUrl && !isLive && (
+        <DownloadQualityModal
+          open={showDownloadModal}
+          title={title}
+          streamUrl={streamUrl}
+          externalMetadata={externalMetadata}
+          onClose={() => setShowDownloadModal(false)}
+          onConfirm={handleConfirmDownload}
+        />
       )}
 
       {/* Centre Play button when paused */}

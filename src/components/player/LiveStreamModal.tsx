@@ -28,23 +28,39 @@ export const LiveStreamModal: React.FC<{
       ? target.match.streams?.[selectedStreamIdx] || null
       : null;
 
-  const hlsUrl =
+  const isDirectMediaUrl = (url: string) =>
+    Boolean(url) &&
+    (/\.(m3u8|mp4|webm|ogg)(\?|$)/i.test(url) || /\/stream\//i.test(url));
+
+  const candidateUrl =
     target.kind === 'tv'
       ? target.channel.streamurl || target.channel.playingurl || ''
-      : activeFootballStream?.kind === 'hls'
-        ? activeFootballStream.streamurl || activeFootballStream.playerurl || ''
-        : target.match.streamkind === 'hls'
-          ? target.match.streamurl || target.match.playerurl || ''
-          : activeFootballStream?.streamurl ||
-            activeFootballStream?.playerurl ||
-            target.match.streamurl ||
-            target.match.playerurl ||
-            '';
+      : activeFootballStream?.streamurl ||
+        activeFootballStream?.playerurl ||
+        target.match.streamurl ||
+        target.match.playerurl ||
+        '';
+
+  const hlsUrl =
+    target.kind === 'tv'
+      ? candidateUrl
+      : activeFootballStream?.kind === 'hls' ||
+          target.match.streamkind === 'hls' ||
+          isDirectMediaUrl(candidateUrl)
+        ? candidateUrl
+        : '';
+
+  const fallbackEmbedUrl =
+    target.kind === 'football'
+      ? target.match.embedurl ||
+        (!isDirectMediaUrl(candidateUrl) ? candidateUrl : undefined) ||
+        activeFootballStream?.playerurl
+      : undefined;
 
   const useEmbed =
     target.kind === 'football' &&
-    Boolean(target.match.embedurl) &&
-    (!hlsUrl || activeFootballStream?.kind === 'dash');
+    Boolean(fallbackEmbedUrl) &&
+    (!hlsUrl || activeFootballStream?.kind === 'dash' || activeFootballStream?.kind === 'embed');
 
   const title =
     target.kind === 'tv' ? target.channel.name : target.match.headline;
@@ -54,8 +70,6 @@ export const LiveStreamModal: React.FC<{
       : `${target.match.league} • ${target.match.statusLabel}`;
   const poster =
     target.kind === 'tv' ? target.channel.thumbnail : undefined;
-  const fallbackEmbedUrl =
-    target.kind === 'football' ? target.match.embedurl : undefined;
 
   return (
     <div
@@ -118,10 +132,10 @@ export const LiveStreamModal: React.FC<{
               </button>
             </div>
           </div>
-        ) : useEmbed && target.kind === 'football' && target.match.embedurl ? (
+        ) : useEmbed && target.kind === 'football' && fallbackEmbedUrl ? (
           <div className="aspect-video w-full bg-black">
             <iframe
-              src={target.match.embedurl}
+              src={fallbackEmbedUrl}
               title={title}
               allow="autoplay; fullscreen; encrypted-media"
               allowFullScreen

@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Trophy, Radio, RefreshCw, Search } from 'lucide-react';
-import { fetchFootballMatches, FootballMatch } from '../lib/live-api';
+import { fetchFootballMatches, FootballMatch, SportsChannelSummary, TvChannel } from '../lib/live-api';
 import { LiveStreamModal } from '../components/player/LiveStreamModal';
 
 export const Football: React.FC = () => {
   const [matches, setMatches] = useState<FootballMatch[]>([]);
+  const [sportsChannels, setSportsChannels] = useState<SportsChannelSummary[]>([]);
   const [liveCount, setLiveCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -12,6 +13,7 @@ export const Football: React.FC = () => {
   const [league, setLeague] = useState('All');
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState<FootballMatch | null>(null);
+  const [selectedChannel, setSelectedChannel] = useState<TvChannel | null>(null);
   const [updatedAt, setUpdatedAt] = useState<string>('');
 
   const load = async (silent = false) => {
@@ -20,6 +22,7 @@ export const Football: React.FC = () => {
     try {
       const feed = await fetchFootballMatches();
       setMatches(feed.matches);
+      setSportsChannels(feed.sportsChannels || []);
       setLiveCount(feed.liveCount);
       setUpdatedAt(feed.updatedAt);
     } catch (err) {
@@ -145,6 +148,39 @@ export const Football: React.FC = () => {
         )}
       </div>
 
+      {sportsChannels.length > 0 && (
+        <div className="p-3.5 rounded-lg bg-[#060817] border border-gray-800 space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold text-white flex items-center gap-1.5">
+              <Radio className="w-3.5 h-3.5 text-rose-500 animate-pulse" />
+              Live Football &amp; Sports Channels
+            </span>
+            <span className="text-[11px] text-gray-400">Tap any channel to watch live</span>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {sportsChannels.map((ch) => (
+              <button
+                key={ch.id}
+                type="button"
+                onClick={() =>
+                  setSelectedChannel({
+                    id: ch.id,
+                    name: ch.name,
+                    category: ch.category || 'Sports',
+                    streamurl: ch.streamurl,
+                    playingurl: ch.streamurl,
+                  })
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-green-600/15 hover:bg-green-600/30 border border-green-500/40 text-xs font-bold text-green-300 transition-colors"
+              >
+                <Radio className="w-2.5 h-2.5 text-rose-400" />
+                {ch.name}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       {error && (
         <div className="p-4 rounded bg-red-900/30 border border-red-500/40 text-xs text-red-300">
           ⚠ {error}
@@ -234,8 +270,17 @@ export const Football: React.FC = () => {
       )}
 
       <LiveStreamModal
-        target={selected ? { kind: 'football', match: selected } : null}
-        onClose={() => setSelected(null)}
+        target={
+          selectedChannel
+            ? { kind: 'tv', channel: selectedChannel }
+            : selected
+              ? { kind: 'football', match: selected }
+              : null
+        }
+        onClose={() => {
+          setSelected(null);
+          setSelectedChannel(null);
+        }}
       />
     </div>
   );

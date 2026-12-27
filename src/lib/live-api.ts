@@ -52,12 +52,20 @@ export interface FootballMatch {
   embedurl?: string;
 }
 
+export interface SportsChannelSummary {
+  id: string;
+  name: string;
+  streamurl: string;
+  category?: string;
+}
+
 export interface FootballFeed {
   updatedAt: string;
   total: number;
   liveCount: number;
   streamableLiveCount: number;
   upcomingCount: number;
+  sportsChannels?: SportsChannelSummary[];
   matches: FootballMatch[];
 }
 
@@ -78,6 +86,7 @@ export async function fetchFootballMatches(): Promise<FootballFeed> {
     liveCount: Number(json?.liveCount || 0),
     streamableLiveCount: Number(json?.streamableLiveCount || 0),
     upcomingCount: Number(json?.upcomingCount || 0),
+    sportsChannels: Array.isArray(json?.sportsChannels) ? json.sportsChannels : [],
     matches: Array.isArray(json?.matches) ? json.matches : [],
   };
 }

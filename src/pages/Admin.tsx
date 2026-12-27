@@ -639,6 +639,7 @@ export const Admin: React.FC = () => {
                 <table className="w-full text-left text-xs border-collapse">
                   <thead>
                     <tr className="border-b border-gray-800 text-gray-400 uppercase text-[10px]">
+                      <th className="py-2 pr-3 w-10">#</th>
                       <th className="py-2 pr-3">Username</th>
                       <th className="py-2 pr-3">Email</th>
                       <th className="py-2 pr-3">Phone</th>
@@ -650,8 +651,9 @@ export const Admin: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-800/60">
-                    {filteredUsers.map(u => (
+                    {filteredUsers.map((u, idx) => (
                       <tr key={u.id} className="hover:bg-white/5">
+                        <td className="py-2.5 pr-3 font-mono text-gray-400">{idx + 1}</td>
                         <td className="py-2.5 pr-3 font-semibold text-white">{u.username}</td>
                         <td className="py-2.5 pr-3 text-gray-300">{u.email || '—'}</td>
                         <td className="py-2.5 pr-3 text-gray-300">

@@ -77,7 +77,7 @@ export async function fetchTvChannels(): Promise<TvChannel[]> {
 }
 
 export async function fetchFootballMatches(): Promise<FootballFeed> {
-  const res = await fetch(`/api/movies?source=football&_t=${Date.now()}`, { cache: 'no-store', signal: AbortSignal.timeout(12000) });
+  const res = await fetch(`/api/movies?source=football&_t=${Date.now()}`, { cache: 'no-store', signal: AbortSignal.timeout(15000) });
   if (!res.ok) throw new Error(`Failed to load football matches (HTTP ${res.status})`);
   const json = await res.json();
   return {

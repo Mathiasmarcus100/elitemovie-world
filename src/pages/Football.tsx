@@ -9,7 +9,7 @@ export const Football: React.FC = () => {
   const [liveCount, setLiveCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [filter, setFilter] = useState<'all' | 'live' | 'upcoming'>('all');
+  const [filter, setFilter] = useState<'all' | 'live' | 'upcoming' | 'finished'>('all');
   const [league, setLeague] = useState('All');
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState<FootballMatch | null>(null);
@@ -59,7 +59,8 @@ export const Football: React.FC = () => {
     const q = query.trim().toLowerCase();
     return matches.filter((m) => {
       if (filter === 'live' && !m.isLive) return false;
-      if (filter === 'upcoming' && m.isLive) return false;
+      if (filter === 'upcoming' && m.status !== 'upcoming') return false;
+      if (filter === 'finished' && m.status !== 'finished') return false;
       if (league !== 'All' && m.league !== league) return false;
       if (!q) return true;
       return (
@@ -87,7 +88,7 @@ export const Football: React.FC = () => {
               )}
             </h1>
             <p className="text-xs text-gray-400">
-              Live matches, scores, and streams from the UG Mov Football API
+              Live scores, fixtures &amp; football sports channels
               {updatedAt ? ` • Updated ${new Date(updatedAt).toLocaleTimeString()}` : ''}
             </p>
           </div>
@@ -118,7 +119,7 @@ export const Football: React.FC = () => {
 
       {/* Filters */}
       <div className="flex flex-wrap items-center gap-2">
-        {(['all', 'live', 'upcoming'] as const).map((f) => (
+        {(['all', 'live', 'upcoming', 'finished'] as const).map((f) => (
           <button
             key={f}
             type="button"
@@ -216,7 +217,9 @@ export const Football: React.FC = () => {
                   }`}
                 >
                   {m.isLive && <Radio className="w-2.5 h-2.5 animate-pulse" />}
-                  {m.statusLabel}
+                  {m.status === 'upcoming' && m.kickoff
+                    ? new Date(m.kickoff).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                    : m.statusLabel}
                 </span>
               </div>
 

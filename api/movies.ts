@@ -215,16 +215,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         fetch(`${baseUrl}/api/football?_t=${Date.now()}`, {
           headers,
           cache: 'no-store',
-          signal: AbortSignal.timeout(10000),
+          signal: AbortSignal.timeout(3500),
         }),
         fetch(`https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard?_t=${Date.now()}`, {
           cache: 'no-store',
-          signal: AbortSignal.timeout(5000),
+          signal: AbortSignal.timeout(4500),
         }),
         fetch(`${baseUrl}/api/channels`, {
           headers,
           cache: 'no-store',
-          signal: AbortSignal.timeout(6000),
+          signal: AbortSignal.timeout(4500),
         }),
       ]);
 
@@ -234,20 +234,35 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         try {
           const chJson = await channelsResult.value.json();
           const chList = Array.isArray(chJson) ? chJson : Array.isArray(chJson?.data) ? chJson.data : Array.isArray(chJson?.channels) ? chJson.channels : [];
-          sportsChannels = chList
+          const candidates = chList
             .filter((ch: Record<string, unknown>) => {
               if (!ch || ch.enabled === false) return false;
               const hay = `${ch.name || ''} ${ch.category || ''}`.toLowerCase();
               const u = String(ch.streamurl || ch.playingurl || '');
-              return Boolean(u) && /\b(sport|sports|football|soccer|fifa|bein|mutv|barca|madrid|premier|super\s*sport|espn|arena)\b/i.test(hay);
+              return Boolean(u) && /\b(sport|sports|football|soccer|fifa|bein|mutv|barca|madrid|premier|super\s*sport|espn|arena|eurosport)\b/i.test(hay);
             })
-            .slice(0, 8)
+            .slice(0, 14)
             .map((ch: Record<string, unknown>) => ({
               id: String(ch.id || ''),
               name: String(ch.name || 'Sports TV'),
               streamurl: String(ch.streamurl || ch.playingurl || ''),
               category: String(ch.category || 'Sports'),
             }));
+
+          // Quick parallel health check so offline (502) channels don't break playback
+          const healthChecks = await Promise.allSettled(
+            candidates.map(async (ch) => {
+              const r = await fetch(ch.streamurl, {
+                headers,
+                signal: AbortSignal.timeout(2000),
+              });
+              return r.ok ? ch : null;
+            })
+          );
+          const healthy = healthChecks
+            .map((r) => (r.status === 'fulfilled' ? r.value : null))
+            .filter((ch): ch is { id: string; name: string; streamurl: string; category?: string } => Boolean(ch));
+          sportsChannels = (healthy.length > 0 ? healthy : candidates).slice(0, 8);
         } catch { /* ignore channel parse failure */ }
       }
 
@@ -271,9 +286,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             const isLive = state === 'in';
             const status = state === 'in' ? 'live' : state === 'post' ? 'finished' : 'upcoming';
             const shortDetail = String(ev?.status?.type?.shortDetail || ev?.status?.displayClock || (isLive ? 'LIVE' : 'Scheduled'));
+            const rawLeague = String(comp?.league?.name || ev?.season?.slug || 'World Football')
+              .replace(/^\d{4}(?:-\d{2,4})?-/i, '')
+              .replace(/-/g, ' ')
+              .trim();
+            const league = /^regular season$/i.test(rawLeague) ? 'WORLD FOOTBALL' : rawLeague.toUpperCase();
             return {
               id: `espn-${ev.id}`,
-              league: String(comp?.league?.name || ev?.season?.slug || 'Football').replace(/-/g, ' ').toUpperCase(),
+              league,
               status,
               statusLabel: shortDetail,
               minute: ev?.status?.displayClock ? String(ev.status.displayClock) : undefined,
@@ -286,6 +306,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
               awayScore: away?.score !== undefined ? Number(away.score) : null,
               awayLogo: away?.team?.logo || undefined,
               headline: String(ev?.name || `${home?.team?.shortDisplayName || 'Home'} vs ${away?.team?.shortDisplayName || 'Away'}`),
+              venue: comp?.venue?.fullName ? String(comp.venue.fullName) : undefined,
               kickoff: ev?.date ? String(ev.date) : undefined,
               isLive,
               scoreAvailable: state !== 'pre',
@@ -297,7 +318,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const matchedEspnIds = new Set<string>();
 
       // Sanitize stale upstream matches and merge live minutes/scores from ESPN
-      let matches = rawMatches.map((m) => {
+      let matches: Array<Record<string, any>> = rawMatches.map((m): Record<string, any> => {
         const mHome = normalizeTeam(m.homeTeam);
         const mAway = normalizeTeam(m.awayTeam);
         const espnHit = espnMatches.find((e) => {
@@ -354,7 +375,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             (Array.isArray(m.streams) && m.streams.length > 0)
           );
           if (hasAnyStream || !m.isLive) return m;
-          const backupFeeds = sportsChannels.slice(0, 4).map((ch) => ({
+          const backupFeeds = sportsChannels.slice(0, 6).map((ch) => ({
             name: ch.name,
             streamurl: ch.streamurl,
             kind: 'hls',
@@ -369,6 +390,17 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           };
         });
       }
+
+      // Sort: Live first, then Upcoming (soonest first), then Finished (most recent first)
+      matches.sort((a, b) => {
+        const rank = (m: Record<string, unknown>) => (m.isLive ? 0 : m.status === 'upcoming' ? 1 : 2);
+        const ra = rank(a);
+        const rb = rank(b);
+        if (ra !== rb) return ra - rb;
+        const ta = a.kickoff ? Date.parse(String(a.kickoff)) : 0;
+        const tb = b.kickoff ? Date.parse(String(b.kickoff)) : 0;
+        return ra === 1 ? ta - tb : tb - ta;
+      });
 
       if (matches.length === 0 && upstreamRes && !upstreamRes.ok) {
         return res.status(upstreamRes.status).json({

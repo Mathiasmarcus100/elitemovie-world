@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { X, Lock, Radio, Tv, Trophy, AlertCircle } from 'lucide-react';
-import { TvChannel, FootballMatch } from '../../lib/live-api';
+import { TvChannel, FootballMatch, SportsChannelSummary } from '../../lib/live-api';
 import { useAuth } from '../../lib/auth';
 import { usePaymentModal } from '../payment/PaymentModal';
 import { VideoPlayer } from './VideoPlayer';
@@ -11,8 +11,10 @@ type LiveTarget =
 
 export const LiveStreamModal: React.FC<{
   target: LiveTarget | null;
+  sportsChannels?: SportsChannelSummary[];
+  onSelectChannel?: (ch: TvChannel) => void;
   onClose: () => void;
-}> = ({ target, onClose }) => {
+}> = ({ target, sportsChannels = [], onSelectChannel, onClose }) => {
   const { hasActiveAccess, user } = useAuth();
   const { openPaymentModal } = usePaymentModal();
   const [selectedStreamIdx, setSelectedStreamIdx] = useState(0);
@@ -153,14 +155,61 @@ export const LiveStreamModal: React.FC<{
             fallbackEmbedUrl={fallbackEmbedUrl}
           />
         ) : (
-          <div className="aspect-video w-full bg-black flex items-center justify-center">
-            <div className="p-6 text-center space-y-2">
-              <AlertCircle className="w-9 h-9 text-amber-400 mx-auto" />
-              <p className="text-xs text-gray-300">
-                {target.kind === 'football'
-                  ? 'Match stream will go live closer to kickoff.'
-                  : 'Stream link is currently unavailable for this channel.'}
-              </p>
+          <div className="aspect-video w-full bg-black flex items-center justify-center p-4">
+            <div className="p-4 sm:p-6 text-center space-y-3 max-w-lg">
+              {target.kind === 'football' ? (
+                <>
+                  <div className="flex items-center justify-center gap-4 text-white font-black text-base sm:text-lg">
+                    <span>{target.match.homeTeam}</span>
+                    <span className="px-2.5 py-1 rounded bg-green-600/20 border border-green-500/40 text-green-400">
+                      {target.match.scoreAvailable
+                        ? `${target.match.homeScore ?? 0} - ${target.match.awayScore ?? 0}`
+                        : 'VS'}
+                    </span>
+                    <span>{target.match.awayTeam}</span>
+                  </div>
+                  <p className="text-xs text-amber-300 font-semibold flex items-center justify-center gap-1.5">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    {target.match.isLive
+                      ? 'No dedicated video stream is available for this specific match (live score updates only).'
+                      : 'Match stream will go live closer to kickoff if broadcast.'}
+                  </p>
+                  {sportsChannels.length > 0 && onSelectChannel && (
+                    <div className="pt-2 space-y-2">
+                      <p className="text-[11px] text-gray-400">
+                        Try a live sports TV channel instead:
+                      </p>
+                      <div className="flex flex-wrap justify-center gap-1.5">
+                        {sportsChannels.map((ch) => (
+                          <button
+                            key={ch.id}
+                            type="button"
+                            onClick={() =>
+                              onSelectChannel({
+                                id: ch.id,
+                                name: ch.name,
+                                category: ch.category || 'Sports',
+                                streamurl: ch.streamurl,
+                                playingurl: ch.streamurl,
+                              })
+                            }
+                            className="px-2.5 py-1 rounded-full bg-green-600/15 hover:bg-green-600/30 border border-green-500/40 text-[11px] font-bold text-green-300 transition-colors"
+                          >
+                            {ch.name}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <>
+                  <AlertCircle className="w-9 h-9 text-amber-400 mx-auto" />
+                  <p className="text-xs text-gray-300">
+                    Stream link is currently unavailable for this channel.
+                  </p>
+                </>
+              )}
             </div>
           </div>
         )}

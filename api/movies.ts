@@ -228,41 +228,27 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         }),
       ]);
 
-      // Extract live sports channels so live football matches always have working backup feeds
-      let sportsChannels: Array<{ id: string; name: string; streamurl: string; category?: string }> = [];
+      // Extract live sports channels (no blocking per-channel health-check loop so football loads fast)
+      let sportsChannels: Array<{ id: string; name: string; streamurl: string; category?: string; currentShow?: string }> = [];
       if (channelsResult.status === 'fulfilled' && channelsResult.value.ok) {
         try {
           const chJson = await channelsResult.value.json();
           const chList = Array.isArray(chJson) ? chJson : Array.isArray(chJson?.data) ? chJson.data : Array.isArray(chJson?.channels) ? chJson.channels : [];
-          const candidates = chList
+          sportsChannels = chList
             .filter((ch: Record<string, unknown>) => {
               if (!ch || ch.enabled === false) return false;
               const hay = `${ch.name || ''} ${ch.category || ''}`.toLowerCase();
               const u = String(ch.streamurl || ch.playingurl || '');
               return Boolean(u) && /\b(sport|sports|football|soccer|fifa|bein|mutv|barca|madrid|premier|super\s*sport|espn|arena|eurosport)\b/i.test(hay);
             })
-            .slice(0, 14)
+            .slice(0, 8)
             .map((ch: Record<string, unknown>) => ({
               id: String(ch.id || ''),
               name: String(ch.name || 'Sports TV'),
               streamurl: String(ch.streamurl || ch.playingurl || ''),
               category: String(ch.category || 'Sports'),
+              currentShow: ch.currentShow ? String(ch.currentShow) : undefined,
             }));
-
-          // Quick parallel health check so offline (502) channels don't break playback
-          const healthChecks = await Promise.allSettled(
-            candidates.map(async (ch) => {
-              const r = await fetch(ch.streamurl, {
-                headers,
-                signal: AbortSignal.timeout(2000),
-              });
-              return r.ok ? ch : null;
-            })
-          );
-          const healthy = healthChecks
-            .map((r) => (r.status === 'fulfilled' ? r.value : null))
-            .filter((ch): ch is { id: string; name: string; streamurl: string; category?: string } => Boolean(ch));
-          sportsChannels = (healthy.length > 0 ? healthy : candidates).slice(0, 8);
         } catch { /* ignore channel parse failure */ }
       }
 
@@ -366,7 +352,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         matches = [...matches, ...extraEspn];
       }
 
-      // Ensure live matches without a direct stream still get working live sports TV feeds
+      // Only attach a sports channel if its currentShow/name actually mentions one of the playing teams;
+      // never overwrite unrelated score-only matches with a single generic channel.
       if (sportsChannels.length > 0) {
         matches = matches.map((m) => {
           const hasAnyStream = Boolean(
@@ -375,31 +362,39 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             (Array.isArray(m.streams) && m.streams.length > 0)
           );
           if (hasAnyStream || !m.isLive) return m;
-          const backupFeeds = sportsChannels.slice(0, 6).map((ch) => ({
-            name: ch.name,
-            streamurl: ch.streamurl,
-            kind: 'hls',
-          }));
+          const mHome = normalizeTeam(m.homeTeam);
+          const mAway = normalizeTeam(m.awayTeam);
+          const matchedChannel = sportsChannels.find((ch) => {
+            const chHay = normalizeTeam(`${ch.currentShow || ''} ${ch.name}`);
+            return (
+              (mHome.length >= 4 && chHay.includes(mHome)) ||
+              (mAway.length >= 4 && chHay.includes(mAway))
+            );
+          });
+          if (!matchedChannel) return m;
           return {
             ...m,
             hasDirectStream: true,
-            channelName: m.channelName || backupFeeds[0].name,
-            streamurl: backupFeeds[0].streamurl,
+            channelName: m.channelName || matchedChannel.name,
+            streamurl: matchedChannel.streamurl,
             streamkind: 'hls',
-            streams: backupFeeds,
+            streams: [{ name: matchedChannel.name, streamurl: matchedChannel.streamurl, kind: 'hls' }],
           };
         });
       }
 
-      // Sort: Live first, then Upcoming (soonest first), then Finished (most recent first)
+      // Sort: Live with stream first, then Live score-only, then Upcoming (soonest first), then Finished
       matches.sort((a, b) => {
-        const rank = (m: Record<string, unknown>) => (m.isLive ? 0 : m.status === 'upcoming' ? 1 : 2);
+        const rank = (m: Record<string, unknown>) => {
+          if (m.isLive) return m.hasDirectStream || m.streamurl || m.embedurl ? 0 : 1;
+          return m.status === 'upcoming' ? 2 : 3;
+        };
         const ra = rank(a);
         const rb = rank(b);
         if (ra !== rb) return ra - rb;
         const ta = a.kickoff ? Date.parse(String(a.kickoff)) : 0;
         const tb = b.kickoff ? Date.parse(String(b.kickoff)) : 0;
-        return ra === 1 ? ta - tb : tb - ta;
+        return ra === 2 ? ta - tb : tb - ta;
       });
 
       if (matches.length === 0 && upstreamRes && !upstreamRes.ok) {

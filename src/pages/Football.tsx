@@ -262,9 +262,17 @@ export const Football: React.FC = () => {
               )}
 
               <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/5 text-[11px] text-gray-400">
-                <span className="truncate">{m.channelName || m.venue || 'Match Stream'}</span>
-                <span className="text-green-400 font-bold shrink-0 group-hover:underline">
-                  {m.hasDirectStream || m.embedurl ? 'Watch Live →' : 'Details →'}
+                <span className="truncate">
+                  {m.hasDirectStream || m.embedurl
+                    ? m.channelName || 'Live Stream'
+                    : m.venue || (m.isLive ? 'Live Score Only' : 'Fixture')}
+                </span>
+                <span
+                  className={`font-bold shrink-0 group-hover:underline ${
+                    m.hasDirectStream || m.embedurl ? 'text-green-400' : 'text-gray-400'
+                  }`}
+                >
+                  {m.hasDirectStream || m.embedurl ? 'Watch Live →' : 'Score & Info →'}
                 </span>
               </div>
             </button>
@@ -280,6 +288,11 @@ export const Football: React.FC = () => {
               ? { kind: 'football', match: selected }
               : null
         }
+        sportsChannels={sportsChannels}
+        onSelectChannel={(ch) => {
+          setSelected(null);
+          setSelectedChannel(ch);
+        }}
         onClose={() => {
           setSelected(null);
           setSelectedChannel(null);

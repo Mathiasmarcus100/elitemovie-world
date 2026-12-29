@@ -39,6 +39,7 @@ export function sortMoviesNewestFirst(movies: Movie[]): Movie[] {
 class MovieApiClient {
   private masterCatalog: Movie[] = [];
   private catalogIds: Set<string> = new Set();
+  private liveLatest: Movie[] = [];
 
   constructor() {
     if (Array.isArray(catalogJson)) {
@@ -136,7 +137,7 @@ class MovieApiClient {
     const ts = Date.now();
     const [cacheRes, liveRes] = await Promise.allSettled([
       fetch(`/api/movies?source=cache&limit=1000&page=1&_t=${ts}`, { cache: 'no-store', signal: AbortSignal.timeout(8000) }),
-      fetch(`/api/movies?limit=120&_t=${ts}`, { cache: 'no-store', signal: AbortSignal.timeout(8000) }),
+      fetch(`/api/movies?limit=48&_t=${ts}`, { cache: 'no-store', signal: AbortSignal.timeout(12000) }),
     ]);
 
     if (cacheRes.status === 'fulfilled' && cacheRes.value.ok) {
@@ -162,6 +163,7 @@ class MovieApiClient {
             }
             return m;
           });
+          this.liveLatest = mappedLive;
           added += this.addMovies(mappedLive);
         }
       } catch { /* ignore */ }
@@ -532,11 +534,35 @@ class MovieApiClient {
   }
 
   /**
-   * Get latest movies (by newest timestamp / highest ID)
+   * Get latest movies (prioritizing newest uploads from the live API,
+   * and capping repeated episodes/parts of a single series so one upload
+   * batch cannot monopolize the entire row).
    */
   getLatest(limit = 24): Movie[] {
-    return sortMoviesNewestFirst(this.masterCatalog)
-      .slice(0, limit);
+    const pool = this.liveLatest.length > 0
+      ? this.liveLatest
+      : sortMoviesNewestFirst(this.masterCatalog);
+
+    const seriesKey = (title: string) =>
+      title
+        .toLowerCase()
+        .replace(/\b(season|episode|ep|part|pt|vol)\s*\d+\b/gi, '')
+        .replace(/\bs\d+\s*e\d+\b/gi, '')
+        .replace(/\s+\d+$/, '')
+        .replace(/[^a-z0-9]+/g, ' ')
+        .trim();
+
+    const counts = new Map<string, number>();
+    const picked: Movie[] = [];
+    for (const m of pool) {
+      const key = seriesKey(m.title) || m.external_movie_id;
+      const seen = counts.get(key) || 0;
+      if (seen >= 2) continue;
+      counts.set(key, seen + 1);
+      picked.push(m);
+      if (picked.length >= limit) break;
+    }
+    return picked;
   }
 
   /**

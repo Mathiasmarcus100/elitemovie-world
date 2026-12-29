@@ -488,42 +488,22 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   // 1. Live upstream search/browse proxy
   try {
-    const [upstreamRes, dashRes] = await Promise.all([
-      fetch(`${baseUrl}/search?${qs.toString()}`, {
-        headers,
-        signal: AbortSignal.timeout(8000),
-      }),
-      !searchTerm && !typeParam
-        ? fetch(`${baseUrl}/dashboard`, { headers, signal: AbortSignal.timeout(6000) }).catch(() => null)
-        : Promise.resolve(null),
-    ]);
-
-    const dashItems: Array<Record<string, unknown>> = [];
-    if (dashRes && dashRes.ok) {
-      try {
-        const dashJson = await dashRes.json();
-        if (Array.isArray(dashJson?.sections)) {
-          for (const sec of dashJson.sections) {
-            if (Array.isArray(sec?.items)) dashItems.push(...sec.items);
-          }
-        }
-      } catch { /* ignore */ }
-    }
+    const upstreamRes = await fetch(`${baseUrl}/search?${qs.toString()}`, {
+      headers,
+      signal: AbortSignal.timeout(10000),
+    });
 
     if (upstreamRes.ok) {
       const data = await upstreamRes.json();
       // /search returns { items, movies, series } — items is the union.
-      let movies: Array<Record<string, unknown>> = [
-        ...dashItems,
-        ...(Array.isArray(data)
-          ? data
-          : Array.isArray(data.items) && data.items.length > 0
-            ? data.items
-            : [
-                ...(data.movies || []),
-                ...(data.series || []).map((s: Record<string, unknown>) => ({ ...s, is_series: true })),
-              ]),
-      ];
+      let movies: Array<Record<string, unknown>> = Array.isArray(data)
+        ? data
+        : Array.isArray(data.items) && data.items.length > 0
+          ? data.items
+          : [
+              ...(data.movies || []),
+              ...(data.series || []).map((s: Record<string, unknown>) => ({ ...s, is_series: true })),
+            ];
 
       // dedupe by sha id
       const seen = new Set<string>();

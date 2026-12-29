@@ -449,6 +449,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         let query = supabase.from('movies').select('*', { count: 'exact' }).order('last_synced_at', { ascending: false }).range(from, from + cacheOnlyLimit - 1);
         if (searchTerm) query = query.ilike('title', `%${searchTerm}%`);
         if (genre && typeof genre === 'string' && genre !== 'All') query = query.contains('genre', [genre]);
+        // Sports freshness filter: the 1-min football sync updates live feeds,
+        // but scheduled/legacy rows age out — only show Sports last synced < 6h.
+        if (genre === 'Sports') query = query.gte('last_synced_at', new Date(Date.now() - 6 * 60 * 60 * 1000).toISOString());
         if (vj && typeof vj === 'string' && vj !== 'All VJs') query = query.ilike('vj_name', `%${vj.replace(/^vj\s+/i, '')}%`);
         if (type && typeof type === 'string' && type !== 'all') query = query.eq('type', type);
         const { data, count } = await query;

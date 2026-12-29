@@ -332,9 +332,78 @@ interface RawUpstreamItem {
   backdrop?: string;
   playingurl?: string;
   streamurl?: string;
+  stream_url?: string;
   description?: string;
   is_series?: boolean;
   timestamp?: string;
+  name?: string;
+  home_team?: string;
+  homeTeam?: string;
+  away_team?: string;
+  awayTeam?: string;
+  channel_id?: string;
+  match_id?: string;
+}
+
+const ADULT_CATEGORY_PATTERN = /\b(?:adult|porn(?:ography)?|erotic(?:a)?|nsfw|r18|nc-?17|xxx|hentai|jav|onlyfans|pornhub|xvideos|brazzers)\b|(?:^|\s)\+?18\s*\+|\+\s*18(?:\s|$)/i;
+const ADULT_TITLE_PATTERN = /\b(?:adult|porn(?:ography)?|erotic(?:a)?|nsfw|r18|nc-?17|hardcore|softcore|xxx|hentai|jav|nude|nudity|onlyfans|pornhub|xvideos|brazzers)\b|(?:^|\s)\+?18\s*\+|\+\s*18(?:\s|$)/i;
+
+type AdultCandidate = {
+  category_id?: unknown;
+  category_name?: unknown;
+  category?: unknown;
+  genre?: unknown;
+  title?: unknown;
+  name?: unknown;
+  is_adult?: unknown;
+  adult?: unknown;
+  source?: unknown;
+  section?: unknown;
+  endpoint?: unknown;
+  url?: unknown;
+};
+
+function containsAdultCategory(value: unknown): boolean {
+  if (value === true) return true;
+  if (typeof value === 'string') {
+    const text = value.toLowerCase();
+    if (/(?:^|[/_-])adult(?:[/_-]|$)/.test(text)) return true;
+    return ADULT_CATEGORY_PATTERN.test(text);
+  }
+  if (Array.isArray(value)) return value.some(containsAdultCategory);
+  return false;
+}
+
+function hasAdultTitle(value: unknown): boolean {
+  return typeof value === 'string' && ADULT_TITLE_PATTERN.test(value);
+}
+
+function isAdultContent(item: AdultCandidate | Record<string, unknown>): boolean {
+  const candidate = item as AdultCandidate;
+  if (candidate.is_adult === true || candidate.adult === true) return true;
+  return [
+    candidate.category_name,
+    candidate.category,
+    candidate.genre,
+    candidate.source,
+    candidate.section,
+    candidate.endpoint,
+    candidate.url,
+  ].some(containsAdultCategory) || hasAdultTitle(candidate.title) || hasAdultTitle(candidate.name);
+}
+
+function filterAdultContent<T extends Record<string, unknown>>(items: T[]): T[] {
+  return items.filter((item) => !isAdultContent(item));
+}
+
+function isAdultUpstreamUrl(input: string | URL): boolean {
+  try {
+    const url = typeof input === 'string' ? new URL(input) : input;
+    const path = decodeURIComponent(url.pathname).toLowerCase();
+    return path === '/adult' || path.startsWith('/adult/') || path.includes('/adult/');
+  } catch {
+    return /(?:^|\/)adult(?:[/ ?#]|$)/i.test(String(input));
+  }
 }
 
 const CATEGORY_GENRE_MAP: Record<string, string[]> = {
@@ -568,6 +637,136 @@ async function runCheckApi(): Promise<TaskResult> {
   };
 }
 
+async function runSyncFootball(supabase: SupabaseClient | null): Promise<TaskResult> {
+  const startedAt = new Date().toISOString();
+  let baseUrl = (process.env.MOVIE_API_BASE_URL || 'https://movapi.ugbigbrands.com').replace(/\/+$/, '');
+  if (isAdultUpstreamUrl(baseUrl)) baseUrl = 'https://movapi.ugbigbrands.com';
+
+  const apiKey = process.env.MOVIE_API_KEY;
+  const apiUsername = process.env.MOVIE_API_USERNAME;
+  const headers: Record<string, string> = {
+    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+    'Accept': 'application/json',
+    'Referer': `${baseUrl}/`,
+  };
+  if (apiKey) {
+    headers['Authorization'] = `Bearer ${apiKey}`;
+    headers['x-api-key'] = apiKey;
+  }
+  if (apiUsername) headers['X-Username'] = apiUsername;
+
+  const collected: RawUpstreamItem[] = [];
+  const upstreamStatus: Record<string, string> = {};
+
+  const footballPaths = [
+    ['/api/football/live?limit=250', 'Sports'],
+    ['/api/football?limit=250', 'Sports'],
+    ['/search?q=Football&limit=250', 'Sports'],
+    ['/search?q=Sports&limit=250', 'Sports'],
+    ['/search?q=Live&limit=250', 'Live TV'],
+    ['/search?q=Match&limit=250', 'Sports'],
+    ['/search?q=Fixture&limit=250', 'Sports'],
+  ] as const;
+
+  function pickItems(j: any, depth = 0): any[] {
+    if (depth > 5) return [];
+    if (Array.isArray(j)) return j;
+    if (j && typeof j === 'object') {
+      for (const k of ['items', 'movies', 'channels', 'series', 'data', 'results', 'content', 'result', 'matches', 'fixtures']) {
+        const v = j[k];
+        if (Array.isArray(v)) return v;
+        if (v && typeof v === 'object') {
+          const found = pickItems(v, depth + 1);
+          if (found.length) return found;
+        }
+      }
+    }
+    return [];
+  }
+
+  for (const [path, genre] of footballPaths) {
+    try {
+      const r = await fetch(`${baseUrl}${path}`, { headers, signal: AbortSignal.timeout(15000) });
+      upstreamStatus[path] = String(r.status);
+      if (!r.ok) continue;
+      const json: any = await r.json();
+      const items: RawUpstreamItem[] = pickItems(json) as RawUpstreamItem[];
+      upstreamStatus[path + ':count'] = items.length;
+      console.log('[sync-football]', path, 'status', r.status, 'items', items.length);
+      for (const raw of items) {
+        if (isAdultContent(raw)) continue;
+        const it: any = {
+          ...raw,
+          title: raw.title || raw.name
+            || ((raw.home_team || raw.homeTeam) && (raw.away_team || raw.awayTeam)
+              ? `${raw.home_team || raw.homeTeam} vs ${raw.away_team || raw.awayTeam}`
+              : undefined),
+          id: raw.id || raw.channel_id || raw.series_code || raw.match_id,
+          playingurl: raw.playingurl || raw.streamurl || raw.stream_url
+            || ((raw.id || raw.channel_id) ? `/stream/${raw.id || raw.channel_id}` : null),
+        };
+        collected.push({ ...it, _endpoint: path, _genreOverride: genre } as any);
+      }
+    } catch { /* ignore individual endpoint failures */ }
+  }
+
+  const uniqueMap = new Map<string, RawUpstreamItem>();
+  for (const item of collected) {
+    if (isAdultContent(item)) continue;
+    const extId = String(item.id ?? item.series_code ?? item.slug ?? ((item as any).playingurl || (item as any).streamurl || (item as any).downloadurl || (item as any).stream_url ? stableId(String((item as any).playingurl || (item as any).streamurl || (item as any).downloadurl || (item as any).stream_url)) : ''));
+    if (extId && item.title) uniqueMap.set(extId, item);
+  }
+
+  let added = 0;
+  let totalInDb = uniqueMap.size;
+
+  if (supabase && uniqueMap.size > 0) {
+    const { count: beforeCount } = await supabase.from('movies').select('*', { count: 'exact', head: true });
+    const rows = Array.from(uniqueMap.entries()).map(([extId, raw]) => ({
+      external_movie_id: extId,
+      title: raw.title || 'Untitled',
+      description: raw.description || `Translated by ${raw.vj || 'EliteWatch VJ'}`,
+      poster_url: raw.image || raw.poster_url || raw.cover || raw.thumbnail || raw.logo || raw.art || '',
+      backdrop_url: raw.backdrop || raw.image || raw.poster_url || raw.cover || raw.thumbnail || raw.logo || raw.art || '',
+      release_year: inferYear(raw),
+      genre: (raw as any)._genreOverride ? [(raw as any)._genreOverride] : ['Sports'],
+      vj_name: raw.vj || 'VJ Junior',
+      stream_url: (() => {
+        const u = raw.playingurl || raw.streamurl || raw.downloadurl || null;
+        if (!u) return null;
+        return u.startsWith('http') ? u : `${baseUrl}${u.startsWith('/') ? u : `/${u}`}`;
+      })(),
+      type: raw.is_series ? 'series' : 'movie',
+      last_synced_at: new Date().toISOString(),
+    }));
+
+    for (let i = 0; i < rows.length; i += 500) {
+      await supabase.from('movies').upsert(rows.slice(i, i + 500), { onConflict: 'external_movie_id', ignoreDuplicates: false });
+    }
+
+    const { count: afterCount } = await supabase.from('movies').select('*', { count: 'exact', head: true });
+    totalInDb = afterCount ?? rows.length;
+    added = Math.max(0, totalInDb - (beforeCount ?? 0));
+
+    await supabase.from('api_sync_logs').insert({
+      task_name: 'sync-football',
+      status: 'success',
+      records_processed: rows.length,
+      started_at: startedAt,
+      completed_at: new Date().toISOString(),
+    });
+  }
+
+  return {
+    success: true,
+    task: 'sync-football',
+    records_processed: uniqueMap.size,
+    added,
+    total: totalInDb,
+    upstream_status: upstreamStatus,
+  };
+}
+
 async function runSyncMovies(supabase: SupabaseClient | null, force = false): Promise<TaskResult> {
   const startedAt = new Date().toISOString();
   let baseUrl = (process.env.MOVIE_API_BASE_URL || 'https://movapi.ugbigbrands.com').replace(/\/+$/, '');
@@ -585,67 +784,6 @@ async function runSyncMovies(supabase: SupabaseClient | null, force = false): Pr
     headers['x-api-key'] = apiKey;
   }
   if (apiUsername) headers['X-Username'] = apiUsername;
-// Adult-content guard: never fetch, persist, or serve upstream /adult items.
-const ADULT_CATEGORY_PATTERN = /\b(?:adult|porn(?:ography)?|erotic(?:a)?|nsfw|r18|nc-?17|xxx|hentai|jav|onlyfans|pornhub|xvideos|brazzers)\b|(?:^|\s)\+?18\s*\+|\+\s*18(?:\s|$)/i;
-const ADULT_TITLE_PATTERN = /\b(?:adult|porn(?:ography)?|erotic(?:a)?|nsfw|r18|nc-?17|hardcore|softcore|xxx|hentai|jav|nude|nudity|onlyfans|pornhub|xvideos|brazzers)\b|(?:^|\s)\+?18\s*\+|\+\s*18(?:\s|$)/i;
-
-type AdultCandidate = {
-  category_id?: unknown;
-  category_name?: unknown;
-  category?: unknown;
-  genre?: unknown;
-  title?: unknown;
-  name?: unknown;
-  is_adult?: unknown;
-  adult?: unknown;
-  source?: unknown;
-  section?: unknown;
-  endpoint?: unknown;
-  url?: unknown;
-};
-
-function containsAdultCategory(value: unknown): boolean {
-  if (value === true) return true;
-  if (typeof value === 'string') {
-    const text = value.toLowerCase();
-    if (/(?:^|[/_-])adult(?:[/_-]|$)/.test(text)) return true;
-    return ADULT_CATEGORY_PATTERN.test(text);
-  }
-  if (Array.isArray(value)) return value.some(containsAdultCategory);
-  return false;
-}
-
-function hasAdultTitle(value: unknown): boolean {
-  return typeof value === 'string' && ADULT_TITLE_PATTERN.test(value);
-}
-
-function isAdultContent(item: AdultCandidate | Record<string, unknown>): boolean {
-  const candidate = item as AdultCandidate;
-  if (candidate.is_adult === true || candidate.adult === true) return true;
-  return [
-    candidate.category_name,
-    candidate.category,
-    candidate.genre,
-    candidate.source,
-    candidate.section,
-    candidate.endpoint,
-    candidate.url,
-  ].some(containsAdultCategory) || hasAdultTitle(candidate.title) || hasAdultTitle(candidate.name);
-}
-
-function filterAdultContent<T extends Record<string, unknown>>(items: T[]): T[] {
-  return items.filter((item) => !isAdultContent(item));
-}
-
-function isAdultUpstreamUrl(input: string | URL): boolean {
-  try {
-    const url = typeof input === 'string' ? new URL(input) : input;
-    const path = decodeURIComponent(url.pathname).toLowerCase();
-    return path === '/adult' || path.startsWith('/adult/') || path.includes('/adult/');
-  } catch {
-    return /(?:^|\/)adult(?:[/ ?#]|$)/i.test(String(input));
-  }
-}
   const collected: RawUpstreamItem[] = [];
   const upstreamStatus: Record<string, string> = {};
   // Upstream (movie-api.shacks.tech) real JSON endpoint is /search.
@@ -867,6 +1005,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       case 'sync-movies':
         result = await safeRun('sync-movies', () => runSyncMovies(supabase, force));
         break;
+      case 'sync-football':
+        result = await safeRun('sync-football', () => runSyncFootball(supabase));
+        break;
       default:
         return res.status(400).json({ success: false, message: `Unknown task: ${taskParam}` });
     }
@@ -876,17 +1017,18 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const minute = new Date().getUTCMinutes();
   const shouldCheckApi = force || minute % 15 === 0;
 
-  const [payments, subscriptions, comments, apiHealth, movies] = await Promise.all([
+  const [payments, subscriptions, comments, apiHealth, football, movies] = await Promise.all([
     safeRun('approve-payments', () => runApprovePayments(supabase)),
     safeRun('expire-subscriptions', () => runExpireSubscriptions(supabase)),
     safeRun('approve-comments', () => runApproveComments(supabase)),
     shouldCheckApi
       ? safeRun('check-api', () => runCheckApi())
       : Promise.resolve<TaskResult>({ success: true, task: 'check-api', skipped: true }),
+    safeRun('sync-football', () => runSyncFootball(supabase)),
     safeRun('sync-movies', () => runSyncMovies(supabase, force)),
   ]);
 
-  const results = [payments, subscriptions, comments, apiHealth, movies];
+  const results = [payments, subscriptions, comments, apiHealth, football, movies];
   const allOk = results.every((r) => r.success);
 
   return res.status(allOk ? 200 : 207).json({

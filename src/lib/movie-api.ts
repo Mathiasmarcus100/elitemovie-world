@@ -553,6 +553,18 @@ class MovieApiClient {
    */
   getByGenre(genre: string, limit = 20): Movie[] {
     const g = genre.toLowerCase();
+    const isSports = g === 'sports' || g === 'football';
+    if (isSports) {
+      const sixHoursAgo = Date.now() - 6 * 60 * 60 * 1000;
+      return this.masterCatalog
+        .filter(m => m.genre.some(item => item.toLowerCase().includes(g)))
+        .filter(m => {
+          if (!m.last_synced_at) return true; // no timestamp — keep (channels/tv rows)
+          return new Date(m.last_synced_at).getTime() >= sixHoursAgo;
+        })
+        .sort(compareMoviesNewestFirst)
+        .slice(0, limit);
+    }
     return this.masterCatalog
       .filter(m => m.genre.some(item => item.toLowerCase().includes(g)))
       .sort(compareMoviesNewestFirst)

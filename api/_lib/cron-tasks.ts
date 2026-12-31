@@ -1,6 +1,7 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { MarzPayClient } from './marzpay';
 import { isAdultContent, isAdultUpstreamUrl } from './adult-filter';
+import { resolveMovieGenres } from './genre-mapper';
 
 export interface TaskResult {
   success: boolean;
@@ -360,7 +361,7 @@ export async function runSyncMovies(supabase: SupabaseClient | null, force = fal
       poster_url: raw.image || '',
       backdrop_url: raw.backdrop || raw.image || '',
       release_year: inferYear(raw),
-      genre: (raw.category_id && CATEGORY_GENRE_MAP[String(raw.category_id)]) || (raw.category_name ? [raw.category_name] : ['Action']),
+      genre: resolveMovieGenres(raw),
       vj_name: raw.vj || 'VJ Junior',
       stream_url: (() => {
         const u = raw.playingurl || raw.streamurl || raw.downloadurl || null;

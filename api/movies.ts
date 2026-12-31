@@ -1,5 +1,6 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { createClient } from '@supabase/supabase-js';
+import { resolveMovieGenres } from './_lib/genre-mapper';
 
 // Write-through persistence: every live upstream window we serve is also
 // upserted into the Supabase `movies` cache, so client traffic itself
@@ -72,23 +73,9 @@ async function persistMovies(movies: Array<Record<string, any>>): Promise<number
   if (!supabaseUrl || !supabaseKey || movies.length === 0) return 0;
   try {
     const supabase = createClient(supabaseUrl, supabaseKey, { auth: { persistSession: false } });
-    const CATGENRE: Record<string, string[]> = { '1': ['Action'], '2': ['Horror'], '5': ['Thriller', 'Mystery'], '7': ['Fantasy', 'Adventure'], '9': ['Comedy'], '12': ['Crime', 'Mystery'], '13': ['Adventure', 'Family'], '14': ['Sci Fi'], '15': ['Romance'], '17': ['Drama'], '18': ['Biography', 'Drama'], '19': ['Thriller', 'Action'], '20': ['Animation'], '25': ['Drama'], '26': ['Documentary'] };
-
     const baseNowMs = Date.now();
     const rows = movies.filter((m: any) => !isAdultContent(m)).map((m: any, idx: number) => {
-      const catId = m.category_id !== undefined ? String(m.category_id) : '';
-      let genre: string[] = CATGENRE[catId] || [];
-      if (genre.length === 0 && m.category_name) {
-        genre = String(m.category_name).split(/[/&,]/).map((s: string) => s.trim()).filter(Boolean);
-      }
-      if (genre.length === 0) genre = m.is_series ? ['Drama', 'Series'] : ['Action'];
-      const genreHaystack = `${m.category_name || ''} ${m.title || ''} ${m.description || ''}`;
-      if (/\b(war|battle|army|soldier|military|sniper|combat|wwii|ww2|platoon|marine|troops|warfare)\b/i.test(genreHaystack) && !genre.includes('War')) {
-        genre.push('War');
-      }
-      if (/\b(history|historical|ancient|empire|kingdom|dynasty|century|medieval|pharaoh|gladiator|viking|spartan|ottoman|colonial|independence)\b/i.test(genreHaystack) && !genre.includes('History')) {
-        genre.push('History');
-      }
+      const genre = resolveMovieGenres(m);
       let durMins: number | null = null;
       if (m.duration) {
         const h = parseInt(String(m.duration).match(/(\d+)\s*h/i)?.[1] || '0', 10);

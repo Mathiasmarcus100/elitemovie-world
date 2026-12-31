@@ -1,4 +1,5 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
+import { resolveMovieGenres } from './_lib/genre-mapper';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { timingSafeEqual } from 'crypto';
 import crypto from 'crypto';
@@ -916,7 +917,7 @@ async function runSyncMovies(supabase: SupabaseClient | null, force = false): Pr
       poster_url: raw.image || '',
       backdrop_url: raw.backdrop || raw.image || '',
       release_year: inferYear(raw),
-      genre: (raw.category_id && CATEGORY_GENRE_MAP[String(raw.category_id)]) || (raw.category_name ? [raw.category_name] : ['Action']),
+      genre: resolveMovieGenres(raw),
       vj_name: raw.vj || 'VJ Junior',
       stream_url: (() => {
         const u = raw.playingurl || raw.streamurl || raw.downloadurl || null;

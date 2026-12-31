@@ -44,12 +44,20 @@ export const Home: React.FC = () => {
     let cancelled = false;
     const applyCatalog = () => {
       if (cancelled) return;
-      setLatest(movieApi.getLatest(24));
+      const latestList = movieApi.getLatest(24);
+      const latestIds = new Set(latestList.map(m => m.external_movie_id));
+      setLatest(latestList);
       setMostLiked(movieApi.getMostLiked(20));
       setTotalMovies(isAdmin ? (movieApi.dbTotal || movieApi.totalCount) : 0);
       const genreData: Record<string, Movie[]> = {};
       for (const genre of FAVOURITE_GENRES) {
-        genreData[genre] = movieApi.getByGenre(genre, 20);
+        if (genre === 'Action') {
+          const pool = movieApi.getByGenre(genre, 44);
+          const deduped = pool.filter(m => !latestIds.has(m.external_movie_id));
+          genreData[genre] = (deduped.length >= 10 ? deduped : pool).slice(0, 20);
+        } else {
+          genreData[genre] = movieApi.getByGenre(genre, 20);
+        }
       }
       setGenreMovies(genreData);
     };

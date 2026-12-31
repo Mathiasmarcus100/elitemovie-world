@@ -1,4 +1,5 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
+import { resolveMovieGenres } from './_lib/genre-mapper';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
 /**
@@ -243,15 +244,7 @@ function isAdultUpstreamUrl(input: string | URL): boolean {
   if (supabase && uniqueMap.size > 0) {
     const { count: beforeCount } = await supabase.from('movies').select('*', { count: 'exact', head: true });
     const rows = Array.from(uniqueMap.entries()).map(([extId, raw]) => {
-      const baseGenres = (raw.category_id && CATEGORY_GENRE_MAP[String(raw.category_id)]) || (raw.category_name ? [raw.category_name] : ['Action']);
-      const genres = [...baseGenres];
-      const hay = `${raw.category_name || ''} ${raw.title || ''} ${raw.description || ''}`;
-      if (/\b(war|battle|army|soldier|military|sniper|combat|wwii|ww2|platoon|marine|troops|warfare)\b/i.test(hay) && !genres.includes('War')) {
-        genres.push('War');
-      }
-      if (/\b(history|historical|ancient|empire|kingdom|dynasty|century|medieval|pharaoh|gladiator|viking|spartan|ottoman|colonial|independence)\b/i.test(hay) && !genres.includes('History')) {
-        genres.push('History');
-      }
+      const genres = resolveMovieGenres(raw);
       const rawUrl = raw.playingurl || raw.streamurl || raw.downloadurl || '';
       const streamUrl = !rawUrl
         ? null

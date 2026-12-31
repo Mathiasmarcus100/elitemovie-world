@@ -94,28 +94,57 @@ function stableNumericHash(str: string): number {
   return hash;
 }
 
+const NON_GENRE_BUCKET_PATTERN =
+  /^(?:latest(?:\s+on\s+ug\s+movie|\s+uploads)?|trending(?:\s+new\s+movies)?|tv\s*series|movies?|series|ug\s*movie)$/i;
+
+const LATEST_BUCKET_PATTERN = /\b(latest|trending)\b/i;
+
+const KEYWORD_GENRE_RULES: Array<[string, RegExp]> = [
+  ['Action', /\b(action|assassin|mercenary|commando|agent|mission|revenge|avenger|fighter|kung\s*fu|martial\s*arts|ninja|samurai|hitman|bodyguard|extraction|raid|strike|tactical|bounty\s*hunter)\b/i],
+  ['Horror', /\b(horror|haunted|ghost|demon|exorcist|curse|cursed|zombie|vampire|witch|tarot|conjuring|nightmare|terror|possession|slender|slasher|undead)\b/i],
+  ['Sci Fi', /\b(sci[-\s]?fi|space|alien|galaxy|planet|robot|android|cyborg|future|time\s*travel|quantum|jurassic|apocalypse|multiverse|cyber|spaceship)\b/i],
+  ['Romance', /\b(romance|love|wedding|bride|groom|heartbreak|kiss|affair|passion|marry|beloved|lagoon)\b/i],
+  ['Comedy', /\b(comedy|hilarious|funny|laugh|parody|hangover|sitcom|prank|goofy)\b/i],
+  ['Thriller', /\b(thriller|suspense|hostage|kidnap|conspiracy|stalker|psycho|buried\s*alive|survival|trapped)\b/i],
+  ['Crime', /\b(crime|mafia|gangster|cartel|heist|robbery|detective|murder|killer|serial|narco|cop|police|prison)\b/i],
+  ['Fantasy', /\b(fantasy|magic|wizard|dragon|sorcerer|enchanted|myth|gods|alchemist|supernatural|fairy)\b/i],
+  ['Animation', /\b(animation|animated|anime|cartoon|pixar|disney)\b/i],
+  ['Documentary', /\b(documentary|docuseries|true\s*story)\b/i],
+  ['Drama', /\b(drama|tragedy|struggle|orphan|divorce)\b/i],
+];
+
 /**
  * Normalizes raw catalog records to standard EliteWatch platform structure
  */
 export function mapRawToMovie(raw: RawCatalogMovie): Movie {
   const catId = raw.category_id !== undefined ? String(raw.category_id) : '';
+  const catName = typeof raw.category_name === 'string' ? raw.category_name : '';
   let genres: string[] = [];
 
-  if (catId && CATEGORY_GENRE_MAP[catId]) {
-    genres = [...CATEGORY_GENRE_MAP[catId]];
-  } else if (
-    raw.category_name &&
-    raw.category_name.toLowerCase() !== 'movies' &&
-    raw.category_name.toLowerCase() !== 'series'
-  ) {
-    genres = raw.category_name
+  if (catName) {
+    genres = catName
       .split(/[/&,]/)
       .map(s => s.trim())
-      .filter(Boolean);
+      .filter(s => s.length > 0 && !NON_GENRE_BUCKET_PATTERN.test(s))
+      .map(s => (/^sci[-\s]?fi$/i.test(s) ? 'Sci Fi' : s));
+  }
+
+  const isLatestBucket = LATEST_BUCKET_PATTERN.test(catName);
+  if (genres.length === 0 && !isLatestBucket && catId && CATEGORY_GENRE_MAP[catId]) {
+    genres = [...CATEGORY_GENRE_MAP[catId]];
+  }
+
+  const genreHaystack = `${catName} ${raw.title || ''} ${raw.description || ''}`;
+  if (genres.length === 0) {
+    for (const [label, pattern] of KEYWORD_GENRE_RULES) {
+      if (pattern.test(genreHaystack)) {
+        genres.push(label);
+      }
+    }
   }
 
   if (genres.length === 0) {
-    genres = raw.is_series ? ['Drama', 'Series'] : ['Action'];
+    genres = raw.is_series ? ['Drama', 'Series'] : ['General'];
   }
 
   let durationMins = 110;
@@ -140,7 +169,6 @@ export function mapRawToMovie(raw: RawCatalogMovie): Movie {
   // Cached DB rows carry genre[]/release_year/rating/duration_minutes directly.
   const dbGenres = Array.isArray(raw.genre) ? raw.genre : (typeof raw.genre === 'string' ? raw.genre.split(/[,/]/).map(s => s.trim()).filter(Boolean) : []);
   const finalGenres = dbGenres.length > 0 ? [...dbGenres] : [...genres];
-  const genreHaystack = `${raw.category_name || ''} ${raw.title || ''} ${raw.description || ''}`;
   if (/\b(war|battle|army|soldier|military|sniper|combat|wwii|ww2|platoon|marine|troops|warfare)\b/i.test(genreHaystack) && !finalGenres.some(g => g.toLowerCase() === 'war')) {
     finalGenres.push('War');
   }

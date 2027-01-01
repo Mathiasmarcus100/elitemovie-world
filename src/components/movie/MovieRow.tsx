@@ -9,6 +9,8 @@ interface MovieRowProps {
   movies: Movie[];
   loading?: boolean;
   viewAllLink?: string;
+  onLoadMore?: () => void;
+  hasMore?: boolean;
 }
 
 export const MovieRow: React.FC<MovieRowProps> = ({
@@ -17,13 +19,29 @@ export const MovieRow: React.FC<MovieRowProps> = ({
   movies,
   loading = false,
   viewAllLink,
+  onLoadMore,
+  hasMore = false,
 }) => {
   const rowRef = useRef<HTMLDivElement>(null);
+
+  const handleScroll = () => {
+    if (!rowRef.current || !hasMore || !onLoadMore) return;
+    const { scrollLeft, clientWidth, scrollWidth } = rowRef.current;
+    if (scrollLeft + clientWidth >= scrollWidth - 320) {
+      onLoadMore();
+    }
+  };
 
   const scroll = (direction: 'left' | 'right') => {
     if (!rowRef.current) return;
     const amount = rowRef.current.clientWidth * 0.75;
     rowRef.current.scrollBy({ left: direction === 'left' ? -amount : amount, behavior: 'smooth' });
+    if (direction === 'right' && hasMore && onLoadMore) {
+      const { scrollLeft, clientWidth, scrollWidth } = rowRef.current;
+      if (scrollLeft + clientWidth + amount >= scrollWidth - 320) {
+        onLoadMore();
+      }
+    }
   };
 
   if (loading) {
@@ -83,6 +101,7 @@ export const MovieRow: React.FC<MovieRowProps> = ({
       {/* Horizontal scroll row */}
       <div
         ref={rowRef}
+        onScroll={handleScroll}
         className="flex gap-3 overflow-x-auto pb-3 scroll-smooth scrollbar-hide"
         style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
       >

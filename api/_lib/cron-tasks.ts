@@ -353,24 +353,28 @@ export async function runSyncMovies(supabase: SupabaseClient | null, force = fal
 
   if (supabase && uniqueMap.size > 0) {
     const { count: beforeCount } = await supabase.from('movies').select('*', { count: 'exact', head: true });
-    const baseNowMs = Date.now();
-    const rows = Array.from(uniqueMap.entries()).map(([extId, raw], idx) => ({
-      external_movie_id: extId,
-      title: raw.title || 'Untitled',
-      description: raw.description || `Translated by ${raw.vj || 'EliteWatch VJ'}`,
-      poster_url: raw.image || '',
-      backdrop_url: raw.backdrop || raw.image || '',
-      release_year: inferYear(raw),
-      genre: resolveMovieGenres(raw),
-      vj_name: raw.vj || 'VJ Junior',
-      stream_url: (() => {
-        const u = raw.playingurl || raw.streamurl || raw.downloadurl || null;
-        if (!u) return null;
-        return u.startsWith('http') ? u : `${baseUrl}${u.startsWith('/') ? u : `/${u}`}`;
-      })(),
-      type: raw.is_series ? 'series' : 'movie',
-      last_synced_at: new Date(baseNowMs - idx * 100).toISOString(),
-    }));
+    const rows = Array.from(uniqueMap.entries()).map(([extId, raw]) => {
+      const parsedTs = raw.timestamp ? Date.parse(String(raw.timestamp)) : NaN;
+      return {
+        external_movie_id: extId,
+        title: raw.title || 'Untitled',
+        description: raw.description || `Translated by ${raw.vj || 'EliteWatch VJ'}`,
+        poster_url: raw.image || '',
+        backdrop_url: raw.backdrop || raw.image || '',
+        release_year: inferYear(raw),
+        genre: resolveMovieGenres(raw),
+        vj_name: raw.vj || 'VJ Junior',
+        stream_url: (() => {
+          const u = raw.playingurl || raw.streamurl || raw.downloadurl || null;
+          if (!u) return null;
+          return u.startsWith('http') ? u : `${baseUrl}${u.startsWith('/') ? u : `/${u}`}`;
+        })(),
+        type: raw.is_series ? 'series' : 'movie',
+        last_synced_at: !Number.isNaN(parsedTs)
+          ? new Date(parsedTs).toISOString()
+          : '2020-01-01T00:00:00.000Z',
+      };
+    });
 
     for (let i = 0; i < rows.length; i += 500) {
       await supabase.from('movies').upsert(rows.slice(i, i + 500), { onConflict: 'external_movie_id', ignoreDuplicates: false });

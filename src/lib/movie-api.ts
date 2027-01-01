@@ -137,7 +137,7 @@ class MovieApiClient {
     const ts = Date.now();
     const [cacheRes, liveRes] = await Promise.allSettled([
       fetch(`/api/movies?source=cache&limit=1000&page=1&_t=${ts}`, { cache: 'no-store', signal: AbortSignal.timeout(8000) }),
-      fetch(`/api/movies?limit=48&_t=${ts}`, { cache: 'no-store', signal: AbortSignal.timeout(12000) }),
+      fetch(`/api/movies?limit=250&_t=${ts}`, { cache: 'no-store', signal: AbortSignal.timeout(12000) }),
     ]);
 
     if (cacheRes.status === 'fulfilled' && cacheRes.value.ok) {
@@ -538,10 +538,22 @@ class MovieApiClient {
    * and capping repeated episodes/parts of a single series so one upload
    * batch cannot monopolize the entire row).
    */
-  getLatest(limit = 24): Movie[] {
-    const pool = this.liveLatest.length > 0
-      ? this.liveLatest
-      : sortMoviesNewestFirst(this.masterCatalog);
+  getLatest(limit = 40): Movie[] {
+    const combined: Movie[] = [];
+    const seenIds = new Set<string>();
+
+    for (const m of this.liveLatest) {
+      if (!seenIds.has(m.external_movie_id)) {
+        combined.push(m);
+        seenIds.add(m.external_movie_id);
+      }
+    }
+    for (const m of sortMoviesNewestFirst(this.masterCatalog)) {
+      if (!seenIds.has(m.external_movie_id)) {
+        combined.push(m);
+        seenIds.add(m.external_movie_id);
+      }
+    }
 
     const seriesKey = (title: string) =>
       title
@@ -554,7 +566,7 @@ class MovieApiClient {
 
     const counts = new Map<string, number>();
     const picked: Movie[] = [];
-    for (const m of pool) {
+    for (const m of combined) {
       const key = seriesKey(m.title) || m.external_movie_id;
       const seen = counts.get(key) || 0;
       if (seen >= 2) continue;

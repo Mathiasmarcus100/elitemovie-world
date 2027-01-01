@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { movieApi } from '../lib/movie-api';
 import { Movie } from '../lib/movie-api-types';
@@ -16,6 +16,7 @@ export const Movies: React.FC = () => {
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const PAGE_SIZE = 60;
+  const loadMoreRef = useRef<HTMLDivElement>(null);
   const [selectedGenre, setSelectedGenre] = useState(genreParam);
   const [selectedVj, setSelectedVj] = useState(vjParam);
   const [selectedType, setSelectedType] = useState(typeParam);
@@ -52,6 +53,22 @@ export const Movies: React.FC = () => {
     load();
     return () => { cancelled = true; };
   }, [selectedGenre, selectedVj, selectedType, page]);
+
+  // Continuous infinite scroll when reaching the bottom of the grid
+  useEffect(() => {
+    const el = loadMoreRef.current;
+    if (!el || loading || movies.length >= total) return;
+    const observer = new IntersectionObserver(
+      entries => {
+        if (entries[0]?.isIntersecting) {
+          setPage(p => p + 1);
+        }
+      },
+      { rootMargin: '300px' }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [loading, movies.length, total]);
 
   const handleGenreChange = (g: string) => {
     setSelectedGenre(g);
@@ -151,7 +168,7 @@ export const Movies: React.FC = () => {
       />
 
       {movies.length < total && (
-        <div className="flex justify-center pt-2 pb-4">
+        <div ref={loadMoreRef} className="flex justify-center pt-2 pb-4">
           <button
             onClick={() => setPage(p => p + 1)}
             disabled={loading}

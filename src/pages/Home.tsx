@@ -26,6 +26,7 @@ export const Home: React.FC = () => {
   const { openPaymentModal } = usePaymentModal();
   const [typeIndex, setTypeIndex] = useState(0);
   const [latest, setLatest] = useState<Movie[]>([]);
+  const [latestLimit, setLatestLimit] = useState(40);
   const [mostLiked, setMostLiked] = useState<Movie[]>([]);
   const [genreMovies, setGenreMovies] = useState<Record<string, Movie[]>>({});
   const [loading, setLoading] = useState(true);
@@ -44,7 +45,7 @@ export const Home: React.FC = () => {
     let cancelled = false;
     const applyCatalog = () => {
       if (cancelled) return;
-      const latestList = movieApi.getLatest(24);
+      const latestList = movieApi.getLatest(latestLimit);
       const latestIds = new Set(latestList.map(m => m.external_movie_id));
       setLatest(latestList);
       setMostLiked(movieApi.getMostLiked(20));
@@ -88,7 +89,7 @@ export const Home: React.FC = () => {
       window.clearInterval(pollTimer);
       window.removeEventListener('focus', onFocus);
     };
-  }, [isAdmin]);
+  }, [isAdmin, latestLimit]);
 
   return (
     <div className="w-full">
@@ -147,22 +148,28 @@ export const Home: React.FC = () => {
       {/* Movie Catalog Rows */}
       <div className="w-[95%] lg:w-[88%] mx-auto py-10 space-y-10">
 
-        {/* Action Movies first */}
-        <MovieRow
-          title="Action Movies"
-          subtitle="Top action picks — VJ translated"
-          movies={genreMovies['Action'] || []}
-          loading={loading}
-          viewAllLink="/movies?genre=Action"
-        />
-
-        {/* Latest Movies second */}
+        {/* Latest Movies first — newest API uploads regardless of release year */}
         <MovieRow
           title="Latest on EliteWatch"
           subtitle="Newest releases with Luganda narration"
           movies={latest}
           loading={loading}
           viewAllLink="/movies"
+          hasMore={latest.length >= latestLimit}
+          onLoadMore={() => setLatestLimit(prev => {
+            const next = prev + 40;
+            setLatest(movieApi.getLatest(next));
+            return next;
+          })}
+        />
+
+        {/* Action Movies second */}
+        <MovieRow
+          title="Action Movies"
+          subtitle="Top action picks — VJ translated"
+          movies={genreMovies['Action'] || []}
+          loading={loading}
+          viewAllLink="/movies?genre=Action"
         />
 
         {/* Favourites / Most Liked */}

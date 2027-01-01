@@ -67,13 +67,18 @@ function isAdultUpstreamUrl(input: string | URL): boolean {
     return /(?:^|\/)adult(?:[/ ?#]|$)/i.test(String(input));
   }
 }
-async function persistMovies(movies: Array<Record<string, any>>): Promise<number> {
+async function persistMovies(movies: Array<Record<string, any>>, options?: { isLatestFeed?: boolean }): Promise<number> {
   const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
   const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_ANON_KEY;
   if (!supabaseUrl || !supabaseKey || movies.length === 0) return 0;
   try {
     const supabase = createClient(supabaseUrl, supabaseKey, { auth: { persistSession: false } });
     const baseNowMs = Date.now();
+    const isLatestFeed = Boolean(options?.isLatestFeed);
+    const parsedTimestamps = movies
+      .map((m: any) => (m.timestamp ? Date.parse(String(m.timestamp)) : NaN))
+      .filter((ts: number) => !Number.isNaN(ts));
+    const fallbackAnchorMs = parsedTimestamps.length > 0 ? Math.min(...parsedTimestamps) - 1000 : baseNowMs;
     const rows = movies.filter((m: any) => !isAdultContent(m)).map((m: any, idx: number) => {
       const genre = resolveMovieGenres(m);
       let durMins: number | null = null;
@@ -93,6 +98,14 @@ async function persistMovies(movies: Array<Record<string, any>>): Promise<number
       } else if (m.release_year && Number(m.release_year) >= 1990) {
         releaseYear = Number(m.release_year);
       }
+      // Preserve the upstream upload timestamp so keyword searches and
+      // untimestamped series never jump ahead of newly uploaded movies.
+      const parsedTs = m.timestamp ? Date.parse(String(m.timestamp)) : NaN;
+      const lastSyncedAt = !Number.isNaN(parsedTs)
+        ? new Date(parsedTs).toISOString()
+        : isLatestFeed
+          ? new Date(fallbackAnchorMs - (idx + 1) * 100).toISOString()
+          : '2020-01-01T00:00:00.000Z';
       return {
         external_movie_id: String(m.id || m.series_code || ''),
         title: m.title || 'Untitled',
@@ -105,7 +118,7 @@ async function persistMovies(movies: Array<Record<string, any>>): Promise<number
         duration_minutes: durMins,
         stream_url: m.playingurl || m.streamurl || m.stream_url || '',
         type: isSeries ? 'series' : 'movie',
-        last_synced_at: new Date(baseNowMs - idx * 100).toISOString(),
+        last_synced_at: lastSyncedAt,
       };
     }).filter(r => r.external_movie_id && r.title);
     if (rows.length === 0) return 0;
@@ -503,7 +516,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
       movies = movies.filter((m: any) => !isAdultContent(m));
       if (movies.length > 0) {
-        await persistMovies(movies as Array<Record<string, any>>);
+        await persistMovies(movies as Array<Record<string, any>>, {
+          isLatestFeed: !searchTerm && !typeParam,
+        });
         res.setHeader('Cache-Control', 'no-store');
         return res.status(200).json({
           success: true,

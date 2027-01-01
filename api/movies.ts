@@ -1,6 +1,6 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { createClient } from '@supabase/supabase-js';
-import { resolveMovieGenres } from './_lib/genre-mapper';
+import { resolveMovieGenres } from './_lib/genre-mapper.js';
 
 // Write-through persistence: every live upstream window we serve is also
 // upserted into the Supabase `movies` cache, so client traffic itself

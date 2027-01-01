@@ -1,7 +1,7 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import { MarzPayClient } from './marzpay';
-import { isAdultContent, isAdultUpstreamUrl } from './adult-filter';
-import { resolveMovieGenres } from './genre-mapper';
+import { MarzPayClient } from './marzpay.js';
+import { isAdultContent, isAdultUpstreamUrl } from './adult-filter.js';
+import { resolveMovieGenres } from './genre-mapper.js';
 
 export interface TaskResult {
   success: boolean;

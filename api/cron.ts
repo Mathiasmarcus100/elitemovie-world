@@ -1,5 +1,5 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { resolveMovieGenres } from './_lib/genre-mapper';
+import { resolveMovieGenres } from './_lib/genre-mapper.js';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { timingSafeEqual } from 'crypto';
 import crypto from 'crypto';

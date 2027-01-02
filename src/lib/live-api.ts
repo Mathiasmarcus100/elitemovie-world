@@ -70,14 +70,14 @@ export interface FootballFeed {
 }
 
 export async function fetchTvChannels(): Promise<TvChannel[]> {
-  const res = await fetch(`/api/movies?source=channels&_t=${Date.now()}`, { cache: 'no-store', signal: AbortSignal.timeout(12000) });
+  const res = await fetch('/api/movies?source=channels', { signal: AbortSignal.timeout(12000) });
   if (!res.ok) throw new Error(`Failed to load TV channels (HTTP ${res.status})`);
   const json = await res.json();
   return Array.isArray(json?.data) ? json.data : [];
 }
 
 export async function fetchFootballMatches(): Promise<FootballFeed> {
-  const res = await fetch(`/api/movies?source=football&_t=${Date.now()}`, { cache: 'no-store', signal: AbortSignal.timeout(15000) });
+  const res = await fetch('/api/movies?source=football', { signal: AbortSignal.timeout(15000) });
   if (!res.ok) throw new Error(`Failed to load football matches (HTTP ${res.status})`);
   const json = await res.json();
   return {

@@ -194,7 +194,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const raw = await upstream.json();
       const list = Array.isArray(raw) ? raw : Array.isArray(raw?.data) ? raw.data : Array.isArray(raw?.channels) ? raw.channels : [];
       const enabledChannels = list.filter((ch: Record<string, unknown>) => ch && ch.enabled !== false);
-      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+      res.setHeader('Cache-Control', 'public, s-maxage=300, stale-while-revalidate=600');
       return res.status(200).json({ success: true, total: enabledChannels.length, data: enabledChannels });
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Failed to load TV channels';
@@ -408,7 +408,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const liveCount = matches.filter((m) => Boolean(m.isLive)).length;
       const upcomingCount = matches.filter((m) => m.status === 'upcoming').length;
 
-      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+      res.setHeader('Cache-Control', 'public, s-maxage=30, stale-while-revalidate=60');
       return res.status(200).json({
         success: true,
         updatedAt: new Date().toISOString(),
@@ -474,6 +474,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         const safeData = finalData
           .filter((row: any) => !isAdultContent(row))
           .map((row: any) => normalizeCachedRow(row, baseUrl, apiKey));
+        res.setHeader('Cache-Control', 'public, s-maxage=300, stale-while-revalidate=600');
         return res.status(200).json({ success: true, source: 'cached_db', total: finalCount, page, page_size: cacheOnlyLimit, data: safeData });
       } catch { /* fall through */ }
     }
@@ -519,7 +520,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         await persistMovies(movies as Array<Record<string, any>>, {
           isLatestFeed: !searchTerm && !typeParam,
         });
-        res.setHeader('Cache-Control', 'no-store');
+        res.setHeader('Cache-Control', 'public, s-maxage=300, stale-while-revalidate=600');
         return res.status(200).json({
           success: true,
           source: 'live_api',
@@ -559,6 +560,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       .filter((row: any) => !isAdultContent(row))
       .map((row: any) => normalizeCachedRow(row, baseUrl, apiKey));
     if (safeData.length > 0) {
+      res.setHeader('Cache-Control', 'public, s-maxage=300, stale-while-revalidate=600');
       return res.status(200).json({
         success: true,
         source: 'cached_db',

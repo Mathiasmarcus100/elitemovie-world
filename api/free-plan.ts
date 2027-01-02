@@ -68,7 +68,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
   }
 
-  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  res.setHeader('Cache-Control', 'public, s-maxage=30, stale-while-revalidate=60');
   return res.status(200).json({
     success: true,
     freePlanEnabled,

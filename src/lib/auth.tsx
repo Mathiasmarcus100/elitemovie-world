@@ -116,7 +116,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // 20261211_fix_rls_recursion.sql migration) — the toggle would never
     // reach clients. The API read works regardless of that policy.
     try {
-      const r = await fetch('/api/free-plan', { cache: 'no-store' });
+      const r = await fetch('/api/free-plan');
       if (r.ok) {
         const json = await r.json().catch(() => ({}));
         if (typeof json.freePlanEnabled === 'boolean') {
@@ -150,7 +150,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     refreshFreePlanSetting();
     const onFocus = () => { if (!document.hidden) refreshFreePlanSetting(); };
     window.addEventListener('focus', onFocus);
-    const poll = window.setInterval(() => { if (!document.hidden) refreshFreePlanSetting(); }, 30000);
+    const poll = window.setInterval(() => { if (!document.hidden) refreshFreePlanSetting(); }, 300000);
     return () => {
       window.removeEventListener('focus', onFocus);
       window.clearInterval(poll);
@@ -220,7 +220,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     const onFocus = () => { if (!document.hidden) void refresh(); };
     window.addEventListener('focus', onFocus);
-    const poll = window.setInterval(() => { if (!document.hidden) void refresh(); }, 30000);
+    const poll = window.setInterval(() => { if (!document.hidden) void refresh(); }, 120000);
 
     // Realtime push when Supabase is configured; polling above is the
     // fallback (realtime may be unavailable until the table is added to

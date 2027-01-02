@@ -36,7 +36,7 @@ export const Football: React.FC = () => {
     void load();
     const timer = window.setInterval(() => {
       if (!document.hidden) void load(true);
-    }, 15000);
+    }, 60000);
     const onFocus = () => {
       if (!document.hidden) void load(true);
     };

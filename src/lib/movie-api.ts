@@ -131,13 +131,14 @@ class MovieApiClient {
    *     persisted server-side by the proxy's write-through upsert) so the
    *     DB cache keeps growing without blocking first paint.
    */
+  private backgroundSynced = false;
+
   async fetchFromApi(): Promise<{ added: number; total: number }> {
     let added = this.loadLocal();
 
-    const ts = Date.now();
     const [cacheRes, liveRes] = await Promise.allSettled([
-      fetch(`/api/movies?source=cache&limit=1000&page=1&_t=${ts}`, { cache: 'no-store', signal: AbortSignal.timeout(8000) }),
-      fetch(`/api/movies?limit=250&_t=${ts}`, { cache: 'no-store', signal: AbortSignal.timeout(12000) }),
+      fetch('/api/movies?source=cache&limit=1000&page=1', { signal: AbortSignal.timeout(8000) }),
+      fetch('/api/movies?limit=250', { signal: AbortSignal.timeout(12000) }),
     ]);
 
     if (cacheRes.status === 'fulfilled' && cacheRes.value.ok) {
@@ -171,7 +172,12 @@ class MovieApiClient {
 
     this.persistLocal();
 
-    // Background cache fill (capped at 3 pages to keep mobile/slow connections fast)
+    if (this.backgroundSynced) {
+      return { added, total: this.masterCatalog.length };
+    }
+    this.backgroundSynced = true;
+
+    // Background cache fill (capped at 3 pages, once per session)
     (async () => {
       const PAGE = 1000;
       for (let page = 2; page <= 4; page++) {
